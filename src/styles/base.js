@@ -24,7 +24,7 @@
 // ── Styles ──────────────────────────────────────────────────────────────────
 const CSS_BASE = `
   /* Wallpaper layer: a fixed child of <body>, sunk BELOW the app frame.
-     壁纸透明度（#82）作用在**媒体叶子**（.we-layer .we-media）上 —— 对
+     壁纸透明度作用在**媒体叶子**（.we-layer .we-media）上 —— 对
      <video>/<img>/<iframe>/canvas 四类媒体统一生效，也无需逐媒体处理
      fit/transform 的相互作用；层自身垫一层**原生底色**
      （--we-wallpaper-fade-bg，浅色纯白 / 深色纯黑）保持不透明合成（透明
@@ -75,7 +75,7 @@ const CSS_BASE = `
   .we-layer .we-media {
     width: 100%; height: 100%; object-fit: cover; display: block;
     background: transparent; border: 0;
-    /* 壁纸透明度（#82）作用于媒体叶子而非 .we-layer 整层：layer 垫**原生底色**
+    /* 壁纸透明度作用于媒体叶子而非 .we-layer 整层：layer 垫**原生底色**
        （--we-wallpaper-fade-bg，浅色纯白 / 深色纯黑）保持不透明合成，避免透明
        backdrop 让玻璃 backdrop-filter 失效（见 applyEffects 注释）。 */
     opacity: var(--we-wallpaper-opacity, 1);
@@ -189,7 +189,7 @@ const CSS_BASE = `
      all columns share the same wallpaper+scrim background. 页面基色让位**只属于壁纸**：
      壁纸层挂在 body 的 z-index:-1 上，页面基色必须让开才看得见；无壁纸时保持宿主原色。
      ⚠️ 侧栏填充的让位**只属于玻璃**（ADR-0016 第四刀勘误）：玻璃的侧栏配方随玻璃行走后，
-     产品口径（2026-10-29 修订）：侧栏填充只挂壁纸门——插件/玻璃行关闭时侧栏主体透明，
+     产品口径：侧栏填充只挂壁纸门——插件/玻璃行关闭时侧栏主体透明，
      壁纸从侧栏透出；玻璃行开启且左栏玻璃开关关闭时同样是透明洞，打开才由玻璃配方接管。
      ⚠️ !important 是**跨插件契约**，不是防御性写法：DSH 的主题 API 允许插件用
      ctx.theme.overrideTokens 给宿主上色，而宿主把合成后的令牌以**内联样式**写在
@@ -203,8 +203,7 @@ const CSS_BASE = `
      [data-slot="main.conversation"] 上只影响该元素自身的声明，它的祖先仍是不透明
      ⇒ 壁纸被祖先盖死（实测：中栏整块变灰）。所以基色必须留在 body 上，且**只挂壁纸门**
      （中栏透壁纸与玻璃行无关）。
-     侧栏填充则**额外挂玻璃门**（产品口径 2026-11-05 修订，取代 10-29 的
-     「壁纸在场即让位、与玻璃行无关」）：玻璃行关掉后左右栏 / 顶栏回宿主原生态。
+     侧栏填充则**额外挂玻璃门**：玻璃行关掉后左右栏 / 顶栏回宿主原生态。
      [data-we-glass-page] 由玻璃包在 applyGlass 里恒挂、disposeGlassLayer 里摘除，
      是"玻璃行是否活着"最可靠的 DOM 信号（bundle 不加载 ⇒ 属性无人写 ⇒ 天然不匹配）。
      !important 必须都写：只补基色 ⇒ 侧栏填充仍输给内联值。 */
@@ -219,6 +218,31 @@ const CSS_BASE = `
   }
   body[data-ds-dark-theme][data-we-wallpaper][data-we-glass-page] {
     --dsw-specific-sidebar-fill: transparent !important;
+  }
+  /* ── 对话区薄纱（chatVeil，0–90%，默认 0 = 现状）────────────────────────────
+     参考 Prismux 的 non-glass veil：与其在文字后面做描边、或按需开关一块底
+     （那两条都实测过：描边糊、按需开关边缘突兀），不如给「文字承载面」一层
+     常驻、可调的整列薄纱 —— 均匀、没有翻转动作；0 时权重为 0 = 完全透明。
+     ⚠️ 基色**不能**取 --we-readability-base / --we-surface-tint-*：那是用户给玻璃选的
+     染色（玻璃主题常见深色），浅色模式下会把薄纱染成黑纱（实测）。薄纱是"对话区的主题
+     底色"，按明暗主题各给一个固定的中性底，用户只调浓度。 */
+  body[data-we-wallpaper] {
+    --we-chat-veil-base: #f8fafc;
+  }
+  body[data-we-wallpaper][data-ds-dark-theme] {
+    --we-chat-veil-base: #0e1118;
+  }
+  /* 宿主真实承载盒：data-conversation-scroll（main.conversation / conversation.view 都是
+     槽位键，页面里不落地 ⇒ 只挂它们时一条规则都不命中，实测「怎么调都没变化」）。
+     ⚠️ 只挂这一个：它已经包住整段消息流；再加祖先会按 alpha 叠层（同一档会显得更重）。 */
+  /* 对话列的两块可见面：消息滚动容器 + 会话头（含页签条）。头部类名带哈希，不能钉；
+     用 header:has([data-conversation-tabs]) 锁定「带页签条的那个 header」。
+     两块是兄弟关系，不会叠 alpha。 */
+  body[data-we-wallpaper] :is(
+    [data-conversation-scroll],
+    header:has([data-conversation-tabs])
+  ) {
+    background-color: color-mix(in srgb, var(--we-chat-veil-base) calc(var(--we-chat-veil, 0) * 100%), transparent);
   }
   /* 玻璃行**关掉**时右栏回宿主原生底（ADR-0010 D2）。
      为什么需要这条：--dsw-alias-bg-base 必须在 body 上清透才能让中栏整条链路透壁纸
@@ -261,7 +285,7 @@ const CSS_BASE = `
 
   /* Windows 桌面壳的 AppFrame 在 [data-windows-titlebar] 下把整块 frame 底刷成
      --dsw-specific-sidebar-fill（宿主 AppFrame.module.css 的实现事实）。壁纸在场时
-     该 token 已由上面的壁纸门规则统一清成 transparent（产品口径 2026-10-29：壁纸在场
+     该 token 已由上面的壁纸门规则统一清成 transparent（壁纸在场
      即让位，与玻璃行无关），但壳容器会把自己那一层 frame 底**单独刷一遍**、不保证读
      我们清过的令牌 ⇒ 停玻璃行后 frame 底仍可能不透明，中栏虽读到 bg-base=transparent，
      父级 frame 底却盖住 body 上 z-index:-2 的壁纸层（现场：关「液态玻璃」行后壁纸
@@ -286,11 +310,15 @@ const CSS_BASE = `
      #150 修的是层级（面板 z=40 压过会话 z=1/7），修不了「底下还有东西」。
      锚点：宿主 slot 渲染器给每个出口盖 data-slot="<slotKey>"；对话列的容器
      data-slot="main.conversation" 承载 hero + 输入卡 + 对话流（client-ui-conversation）。
-     全屏面板展开时（data-sidebar-right-open）整列 visibility:hidden —— 保留布局
-     （不 unmount、不触发滚动恢复/焦点副作用），只是不画。收起 / push 态选择器
-     不匹配，逐字节不变。与本插件开关无关：玻璃行开着时面板半透、关着时面板兜底
-     底也可能缺失，两态都靠这条保证「面板下方没有对话信息」。 */
-  body:has([data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]) [data-slot="main.conversation"] {
+     全屏时整列 visibility:hidden —— 保留布局（不 unmount、不触发滚动恢复/焦点副作用），
+     只是不画。与本插件开关无关：玻璃行开着时面板半透、关着时面板兜底底也可能缺失，
+     两态都靠这条保证「面板下方没有对话信息」。
+     ⚠️ **不许再用 [data-sidebar-right-panel="fullscreen"][data-sidebar-right-open] 当全域判据**
+     （#459）：:has() 只看存在、不看可见性，而宿主把**每个已挂载会话**的右栏面板都留在 DOM 里
+     （非当前会话只是被祖先 hidden）。切到别的会话后，旧会话那份仍带 -open ⇒ 当前会话的
+     对话列被一起隐藏。全屏是**当前会话的呈现态**，唯一可靠信号是宿主 AppFrame 上的
+     data-rightbar-fullscreen（src/client/rope-dock.js 也用它判「全屏中不做过渡」）。 */
+  body:has([data-rightbar-fullscreen]) [data-slot="main.conversation"] {
     visibility: hidden !important;
   }
 
@@ -328,8 +356,18 @@ const CSS_BASE = `
      (Dark mode is untouched: its white-on-dark text already reads fine.) */
   /* ADR-0016 第四刀勘误：文字提亮也是「壁纸让位」的一部分（为了在壁纸上读清），
      改挂壁纸+玻璃页双门——停玻璃行时全部文字令牌回宿主原生值（用户口径：除内容区壁纸外
-     其他所有还原为原生主题）。 */
-  body[data-we-wallpaper][data-we-glass-page]:not([data-ds-dark-theme]) {
+     其他所有还原为原生主题）。
+     #431：判据不许再用「深色标记缺席」反推浅色——宿主重建主题时会先摘掉 body 上的深色
+     标记、过一会儿才写回（官方 ThemePresenter 的 dispose 就这样），那段空窗里我们这条
+     会把灰阶刷成纯黑，压在深色壁纸上等于隐形。
+     现在改成**肯定式**：只认宿主写明的浅色（html 上的 data-theme / data-ds-theme-source，
+     实测空窗期两者都仍是 dark），两个 html 信号都缺席的老宿主才回退到原判据。
+     不写成否定式（「不是 dark 就算浅色」）：系统档的宿主若只写 source=system、不写
+     data-theme，否定式会把深色 OS 误判成浅色 ⇒ 黑字压在深色壁纸上，等于把 #431 换个入口
+     带回来。 */
+  html[data-theme="light"] body[data-we-wallpaper][data-we-glass-page]:not([data-ds-dark-theme]),
+  html[data-ds-theme-source="light"] body[data-we-wallpaper][data-we-glass-page]:not([data-ds-dark-theme]),
+  html:not([data-theme]):not([data-ds-theme-source]) body[data-we-wallpaper][data-we-glass-page]:not([data-ds-dark-theme]) {
     --dsw-alias-label-primary: rgb(0, 0, 0);
     --dsw-alias-label-primary-dimmed: rgb(10, 10, 12);
     --dsw-alias-label-secondary: rgb(40, 42, 46);
@@ -337,6 +375,36 @@ const CSS_BASE = `
     --dsw-alias-label-caption: rgb(110, 114, 120);
     --dsw-alias-label-dimmed: rgb(50, 52, 56);
   }
+
+  /* ── #431：宿主深色标记的空窗期，左栏文字不该跟着官方浅色分支变暗 ─────────────
+     宿主 ThemePresenter 重建时会先摘掉 body 上的深色标记、再写回；空窗里官方浅色分支
+     把正文灰阶刷成暗色，而壁纸已把左栏填充清成透明 ⇒ 深色壁纸 + 深色字 = 左栏文字整段
+     不可见（右键菜单共用同一枚令牌，但它的底板自带 --dsw-menu-surface-fill、不读 bg-base
+     ⇒ 空窗期不需要补；结论与实测见下方 #431② 的注释）。
+     上面那条提亮规则现在要求「html 没被标成 dark」，空窗期不再命中 —— 那是必要的，
+     但不够：空窗期宿主给的字仍然是暗的，所以这里再补一档：html 已解析为 dark、body 标记
+     尚未跟上时，在左栏座位这一层把灰阶局部换成浅色。宿主写回标记后本块自动失效，
+     不需要任何清理逻辑。
+     ⚠️ 作用域必须停在左栏座位：对话区 / 设置面板在空窗期仍有宿主自己的底板，全局换字色
+     会把浅底上的字也刷成浅色，那比原问题更难排查。 */
+  html[data-theme="dark"] body[data-we-wallpaper][data-we-glass-page]:not([data-ds-dark-theme]) div:has(> [data-slot="sidebar"]),
+  html[data-ds-theme-source="dark"] body[data-we-wallpaper][data-we-glass-page]:not([data-ds-dark-theme]) div:has(> [data-slot="sidebar"]) {
+    --dsw-alias-label-primary: #f9fafb;
+    --dsw-alias-label-primary-dimmed: #eceef1;
+    --dsw-alias-label-secondary: #d7dade;
+    --dsw-alias-label-tertiary: #b9bdc4;
+    --dsw-alias-label-caption: #a2a7ae;
+    --dsw-alias-label-dimmed: #cdd1d6;
+  }
+
+  /* ── #431② 的结论（2026-12-01，实机读数）：这里**不需要**菜单补底，故不写规则 ──────
+     宿主右键菜单根是 [data-context-menu]（29 个 [data-context-menu-trigger] 佐证锚点成立），
+     它自己 bg 是 transparent；真正画底的是子节点 _material_，底色 rgba(48,49,54,.64)
+     —— 也就是 --dsw-menu-surface-fill，**不读** --dsw-alias-bg-base。
+     所以「壁纸把 bg-base 清透明 ⇒ 菜单跟着透」这条链在宿主菜单上不成立：空窗期宿主
+     浅色分支会把 menu-surface-fill 换成浅色（实测 #fcfdfeb3），字与底照旧配对。
+     结论：不补底。若日后某版宿主把菜单改成读 bg-base，再按这条注释重新评估 —— 别在
+     没有读数的情况下加回去。 */
 
   /* ── 全局 UI 配色：把宿主界面里那几处「蓝色元素」接进调色板 ────────────────────
      用户口径：「我给你图片里面这些蓝色的东西也要加入配色修改」——
@@ -384,7 +452,7 @@ const CSS_BASE = `
      浅色块保持不变（--we-ui-* 原值在浅底上即可读）。
      #334：掺白改按相对亮度分流（effects.js 的 weUiDarkKeep）—— 亮 accent 保留 100%（原色直出），
      暗 accent 保留 55%（= 掺白 45%，与 #239 现状逐位一致）。--we-ui-keep-* 恒定义，缺省 55%
-     让「JS 没跑/旧版残留」时仍落回 #239 的可读兜底；shimmer 单独一档（亮 82% / 暗 70%）。
+     让「JS 没跑/旧版残留」时仍落回可读兜底；shimmer 单独一档（亮 82% / 暗 70%）。
      守卫 verify-glass-compositing 的 G9 钉「主题成对令牌禁止浅深同值」；它必须按本组自己的门
      data-we-ui-color 扫描 —— 扫 data-we-glass-page 会退化成空集对空集（静默假绿）。 */
   body[data-ds-dark-theme][data-we-ui-color] {
@@ -409,6 +477,11 @@ const CSS_BASE = `
      锚点对不上时（宿主改结构）本条不匹配，图标回落成「跟随链接文字」——**优雅降级**，不炸。 */
   body[data-we-ui-color] [data-presented-file] {
     --dsw-alias-link: var(--we-ui-file-icon, #4f8cff);
+  }
+  /* 光标颜色「跟随」态随全局配色（未单独指定 caretColor 时不注入 #we-caret-patch，
+     此处非 !important 声明让未指定时自动跟随 --we-accent，单独选色时仍由 #we-caret-patch !important 覆盖）。 */
+  body[data-we-ui-color] :is(textarea, input, [contenteditable="true"], [contenteditable=""], [role="textbox"]) {
+    caret-color: var(--we-accent, #4f8cff);
   }
   /* 插件自己的「不透明面板色」(solid panel colour)：宿主别名 --dsw-alias-bg-layer-*
      会被**改写成玻璃配方**（见上面 body[data-we-glass-page] 的令牌映射；壁纸不在场时

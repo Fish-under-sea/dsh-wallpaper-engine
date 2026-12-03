@@ -151,7 +151,7 @@ function themeFollowParseColor(value) {
   return null;
 }
 
-/** 颜色 → 主题判决：'dark' / 'light'；拿不到颜色返回 ''（= 不动）。 */
+/** 颜色 → 主题判决：'dark' / 'light'；拿不到颜色返回 ''（=不动）。 */
 function themeFollowVerdict(rgb) {
   if (!Array.isArray(rgb) || rgb.length < 3) return "";
   return themeFollowLuminance(rgb) > THEME_FOLLOW_LIGHT_ABOVE ? "light" : "dark";
@@ -203,7 +203,9 @@ function themeFollowDominantColorOf(url) {
           const canvas = document.createElement("canvas");
           canvas.width = THEME_FOLLOW_SAMPLE_PX;
           canvas.height = THEME_FOLLOW_SAMPLE_PX;
-          const g = canvas.getContext && canvas.getContext("2d");
+          // 读回画布（drawImage → getImageData）：willReadFrequently 让像素留在 CPU 侧，
+          // 免去每次取像素的 GPU 同步回读，也消掉 Chrome「multiple readback」警告。
+          const g = canvas.getContext && canvas.getContext("2d", { willReadFrequently: true });
           if (!g) return done(null);
           g.drawImage(img, 0, 0, THEME_FOLLOW_SAMPLE_PX, THEME_FOLLOW_SAMPLE_PX);
           const data = g.getImageData(0, 0, THEME_FOLLOW_SAMPLE_PX, THEME_FOLLOW_SAMPLE_PX).data;
@@ -417,7 +419,8 @@ function themeFollowOnFrameCanvas(canvas) {
     const probe = document.createElement("canvas");
     probe.width = THEME_FOLLOW_SAMPLE_PX;
     probe.height = THEME_FOLLOW_SAMPLE_PX;
-    const g = probe.getContext && probe.getContext("2d");
+    // 同上面预览图那条腿：这一张也是「画一帧再取像素」的读回画布。
+    const g = probe.getContext && probe.getContext("2d", { willReadFrequently: true });
     if (!g) return;
     g.drawImage(canvas, 0, 0, THEME_FOLLOW_SAMPLE_PX, THEME_FOLLOW_SAMPLE_PX);
     const px = g.getImageData(0, 0, THEME_FOLLOW_SAMPLE_PX, THEME_FOLLOW_SAMPLE_PX).data;
@@ -432,32 +435,6 @@ function themeFollowOnFrameImage(url) {
   themeFollowDominantColorOf(url).then((rgb) => themeFollowAcceptImageVerdict(rgb, 2));
 }
 
-/**
- * 把主题偏好写成指定值（**预设携带深浅**用）。
- *
- * 与「主题随壁纸」共用同一个服务句柄，但**语义不同**：
- *   · 随壁纸：带让位标记、退场会放回、跟壁纸走；
- *   · 这里是**用户显式动作**（套用一份声明了深浅的预设）⇒ 不设让位、不放回。
- *
- * 不变量：
- *   · 服务没拿到（启动早期 / 低版本宿主）⇒ 返回 `false`，**不抛**：套用预设是一整批操作，
- *     主题这一腿失败不该把已经落好的设置段也回滚。
- *   · 已经是目标值 ⇒ 仍返回 `true`（"现在确实是这个主题"），但不重复写。
- *   · **不碰** `themeFollowWritten` / `themeFollowBefore`：那是随壁纸的让位记账，
- *     混用会让"退场放回"把用户刚套用的主题还回去。
- *
- * @param {"dark"|"light"} preference
- * @returns {boolean} 是否确认已生效（服务缺席 ⇒ false）
- */
-function themeFollowApplyPreference(preference) {
-  const pref = String(preference || "").trim();
-  if (pref !== "dark" && pref !== "light") return false;
-  if (!themeFollowService || typeof themeFollowService.setTheme !== "function") return false;
-  try {
-    if (themeFollowCurrentPreference() !== pref) themeFollowService.setTheme(pref);
-    return true;
-  } catch { return false; }
-}
 
 /**
  * 主题服务就绪时接上（src/client.js 的主题层 onReady 调，同一处轮询拿到的句柄）。
@@ -485,5 +462,4 @@ export {
   themeFollowParseColor, themeFollowLuminance, themeFollowVerdict, themeFollowModeColorOf,
   themeFollowIsUnfilledSchemeColor, themeFollowSchemeColorOf, themeFollowOnWallpaper, themeFollowAttach,
   themeFollowAcceptImageVerdict, themeFollowOnFrameCanvas, themeFollowOnFrameImage, themeFollowRelease,
-  themeFollowApplyPreference,
 };

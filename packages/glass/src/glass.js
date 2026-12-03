@@ -27,7 +27,7 @@ const toRgbTriple = (hex) => {
 };
 
 /** 每次 applyEffects 调用一次：把每个玻璃面的值算出来并写出，再挂/摘门控属性。 */
-function applyGlass(selection, s) {
+function applyGlass(selection, s, options) {
   // ── 「皮肤在台上」的让路态：整族门控摘掉、本函数一概不挂（互操作块见 src/client.js）──
   // 这里是唯一会整族摘门控的路径。
   if (typeof skinYieldActive === "function" && skinYieldActive()) {
@@ -36,6 +36,71 @@ function applyGlass(selection, s) {
       "data-we-floater-solid", "data-we-market-sticky"]) {
       document.body.removeAttribute(attr);
     }
+    return;
+  }
+  // ── 「开屏不接管」让路态（#435 glassBootHold）─────────────────────────────────
+  // 首屏 / 开屏阶段整族门控先不挂：宿主与第三方 boot 动画都按原生亮度播完，不被
+  // 玻璃的令牌映射压暗、也不吃雾罩。放行由玻璃行为层（glass-layer.js 的
+  // glassBootHoldActive）负责 —— 首次交互或 10s 上限任一先到，放行后它重跑 sync。
+  // ⚠️ 这里**不写**任何 --we-* 变量就返回：扣留期玻璃本就不该渲染，写值只会让
+  //   「属性没挂、变量却新鲜」这种半态更难推理。
+  if (options && options.bootHold) {
+    for (const attr of ["data-we-glass-page", "data-we-glass-chat", "data-we-glass-window",
+      "data-we-glass-floaters", "data-we-left-sidebar",
+      "data-we-titlebar-glass", "data-we-sidebar-glass", "data-we-sidebar-fullclear",
+      "data-we-floater-solid", "data-we-market-sticky"]) {
+      document.body.removeAttribute(attr);
+    }
+    return;
+  }
+  // ── 三态主题模式（浅色 / 深色 / 玻璃）：显式切到浅色或深色时退出液态玻璃 ──
+  // 注意：packages/glass 是独立子包，作用域内访问不到主包的 glassThemeCurrentMode，
+  // 优先读 body[data-we-theme-mode]（主包由宿主快照同步写出），再回退 selection.themeMode。
+  const domThemeMode = (typeof document !== "undefined" && document.body
+    && typeof document.body.getAttribute === "function")
+    ? document.body.getAttribute("data-we-theme-mode") : "";
+  const liveThemeMode = (domThemeMode === "light" || domThemeMode === "dark" || domThemeMode === "glass")
+    ? domThemeMode
+    : selection.themeMode;
+  const nonGlassMode = liveThemeMode === "light" || liveThemeMode === "dark";
+
+  // 侧边栏四角圆角 / 直角与浅深色非玻璃态、Beta 内圆角均互斥：
+  // 浅/深模式或 Beta 开启时统一撤除旧版侧边栏外圆角属性，确保「玻璃圆角」整组设置完全失效；
+  // 仅在玻璃模式且关闭 Beta 时按设置写入。
+  const syncLegacySidebarCorners = () => {
+    if (nonGlassMode || selection.glassInnerCornersBeta === true) {
+      document.body.removeAttribute("data-we-left-sidebar-radius");
+      document.body.removeAttribute("data-we-right-sidebar-radius");
+      document.body.removeAttribute("data-we-left-sidebar-square");
+      document.body.removeAttribute("data-we-right-sidebar-square");
+      s.removeProperty("--we-left-sidebar-radius");
+      s.removeProperty("--we-right-sidebar-radius");
+      return;
+    }
+    const px = (v) => (v === "6" || v === "12" || v === "20") ? v + "px" : "";
+    const tokens = (tl, tr, br, bl) => [tl && "tl", tr && "tr", br && "br", bl && "bl"].filter(Boolean).join(" ");
+    const leftR = px(selection.leftSidebarCornerRadius);
+    const rightR = px(selection.rightSidebarCornerRadius);
+    if (leftR) { s.setProperty("--we-left-sidebar-radius", leftR); document.body.setAttribute("data-we-left-sidebar-radius", "on"); }
+    else { document.body.removeAttribute("data-we-left-sidebar-radius"); s.removeProperty("--we-left-sidebar-radius"); }
+    if (rightR) { s.setProperty("--we-right-sidebar-radius", rightR); document.body.setAttribute("data-we-right-sidebar-radius", "on"); }
+    else { document.body.removeAttribute("data-we-right-sidebar-radius"); s.removeProperty("--we-right-sidebar-radius"); }
+    const leftSq = tokens(selection.leftSidebarSquareTL, selection.leftSidebarSquareTR, selection.leftSidebarSquareBR, selection.leftSidebarSquareBL);
+    const rightSq = tokens(selection.rightSidebarSquareTL, selection.rightSidebarSquareTR, selection.rightSidebarSquareBR, selection.rightSidebarSquareBL);
+    if (leftSq) document.body.setAttribute("data-we-left-sidebar-square", leftSq);
+    else document.body.removeAttribute("data-we-left-sidebar-square");
+    if (rightSq) document.body.setAttribute("data-we-right-sidebar-square", rightSq);
+    else document.body.removeAttribute("data-we-right-sidebar-square");
+  };
+
+  if (nonGlassMode) {
+    for (const attr of ["data-we-glass-page", "data-we-glass-chat", "data-we-glass-window",
+      "data-we-glass-floaters", "data-we-left-sidebar",
+      "data-we-titlebar-glass", "data-we-sidebar-glass", "data-we-sidebar-fullclear",
+      "data-we-floater-solid", "data-we-market-sticky", "data-we-glass-fallback"]) {
+      document.body.removeAttribute(attr);
+    }
+    syncLegacySidebarCorners();
     return;
   }
   // ── 页面玻璃总锚点：**恒挂**（插件在跑 = 玻璃在算值 ⇒ 配方该生效）───────────────
@@ -70,7 +135,7 @@ function applyGlass(selection, s) {
   };
   /** 面 × 参数 → 取值：**模式是 custom** 读 profile，否则读全局。
    *
-   *  ⚠️ custom 档上**没设过值**（undefined / null / 空串）时仍回落全局（#324）：
+   *  ⚠️ custom 档上**没设过值**（undefined / null / 空串）时仍回落全局：
    *  `conversationColor` 这类键在 schema 里没有默认值，用户只翻开关、没点色板时它
    *  是 undefined；旧写法直接把它交给 `weClampSurfaceColor`，颜色一缺就掉到主题常量
    *  （深色 #0d1524 / 浅色 #ffffff），面板上看着"跟随全局"、实际画的是另一块板。
@@ -167,26 +232,8 @@ function applyGlass(selection, s) {
   else document.body.removeAttribute("data-we-left-sidebar");
 
   // ── 侧边栏四角圆角 / 直角（外观 → 侧边栏圆角）────────────────────────────────
-  // 与玻璃无关的一对属性 + 一个变量（CSS 见 glass-css.js 同名块）：左栏锚点 = 座位出口的
-  // **父元素**（出口带 display:contents、不生成盒子），右栏锚点必须带
-  // [data-sidebar-right-open]（容器收起时仍挂在布局里，裸锚会给收起态留一块板子）。
-  // 默认（统一档 'native'、四角都不直角）时**一个属性都不挂** ⇒ 规则不生效、逐字节等于今天。
-  {
-    const px = (v) => (v === "6" || v === "12" || v === "20") ? v + "px" : "";
-    const tokens = (tl, tr, br, bl) => [tl && "tl", tr && "tr", br && "br", bl && "bl"].filter(Boolean).join(" ");
-    const leftR = px(selection.leftSidebarCornerRadius);
-    const rightR = px(selection.rightSidebarCornerRadius);
-    if (leftR) { s.setProperty("--we-left-sidebar-radius", leftR); document.body.setAttribute("data-we-left-sidebar-radius", "on"); }
-    else document.body.removeAttribute("data-we-left-sidebar-radius");
-    if (rightR) { s.setProperty("--we-right-sidebar-radius", rightR); document.body.setAttribute("data-we-right-sidebar-radius", "on"); }
-    else document.body.removeAttribute("data-we-right-sidebar-radius");
-    const leftSq = tokens(selection.leftSidebarSquareTL, selection.leftSidebarSquareTR, selection.leftSidebarSquareBR, selection.leftSidebarSquareBL);
-    const rightSq = tokens(selection.rightSidebarSquareTL, selection.rightSidebarSquareTR, selection.rightSidebarSquareBR, selection.rightSidebarSquareBL);
-    if (leftSq) document.body.setAttribute("data-we-left-sidebar-square", leftSq);
-    else document.body.removeAttribute("data-we-left-sidebar-square");
-    if (rightSq) document.body.setAttribute("data-we-right-sidebar-square", rightSq);
-    else document.body.removeAttribute("data-we-right-sidebar-square");
-  }
+  // 与 Beta 内圆角互斥（见顶部 syncLegacySidebarCorners）；关闭 Beta 时按设置写入，默认不挂属性。
+  syncLegacySidebarCorners();
 
   // ── 左侧栏的**按面**釉层变量 ─────────────────────────────────────────────────
   // 该面的 CSS 读 `var(--we-left-sidebar-<x>, <原全局表达式>)`（glass-css.js 的
@@ -198,9 +245,11 @@ function applyGlass(selection, s) {
   //     连玻璃都不吃；开了就是"用自己那套覆盖全局"。所以门控是
   //     `glassMode.leftSidebar === 'custom'`（耦合在「左侧栏液态玻璃」下的那个开关）。
   //
-  // ⚠️ 只写**两项**（模糊 / 透明度）：`--we-saturate` / `--we-glass-brightness` 不是可配置
-  //    参数（常量）、`--we-surface-tint-*` 是 E2 配方文本、`--we-readability-*` 被判据锁定
-  //     ⇒ 其余项逐面独立在"判据不变"下不可达。
+  // ⚠️ 可配置的只有**两项**（模糊 / 透明度）：`--we-saturate` / `--we-glass-brightness` 不是可配置
+  //    参数（常量）、`--we-surface-tint-*` 是 E2 配方文本；`--we-readability-*` 仍由全局判据锁定，
+  //    唯一例外是 #405 的本面保真度（`--we-left-sidebar-fidelity` = 全局保真度 × 地板系数）：
+  //    80–100% 段放开本面地板，
+  //    属于"用户显式选择" ⇒ 其余项逐面独立在"判据不变"下仍不可达。
   // ── 同上，**无条件写入** ────────────────────────────────────────────────────
   // 本面的"要不要玻璃"是 `leftSidebarGlass`（门控属性），与"用谁的值"正交 ⇒
   // 值这一侧不看任何开关，恒写出解析结果。
@@ -209,11 +258,21 @@ function applyGlass(selection, s) {
     s.setProperty("--we-left-sidebar-blur",
       String(glassValue("leftSidebar", "blur", selection.leftSidebarBlur, selection.blur)) + "px");
     s.setProperty("--we-left-sidebar-alpha", String(Math.max(0.10, 0.25 - pct / 100 * 0.15)));
+    // #405：0–80% 仍按全局判据（正文 4.5:1）守死本面地板，80–100% 线性放开，100% 归零。
+    // 只缩放**本面**：左栏规则就地重声明 --we-glass-fidelity（= 全局保真度 × 本系数）
+    // 与地板组合式，于是地板在本面重算成 base × 全局保真度 × 系数；
+    // 全局那一对、其他面与判据常量都不动。
+    // 于是滑杆的可见行程从 8.25 个百分点变成 58.75% → 10%（浅色），80 以下零回归。
+    const pctClamped = Math.max(0, Math.min(100, pct));
+    const floorScale = pctClamped <= 80 ? 1 : (100 - pctClamped) / 20;
+    const fidNum = Number(selection.glassFidelity);
+    const glassFidelity = Number.isFinite(fidNum) ? Math.min(1, Math.max(0, fidNum / 100)) : 1;
+    s.setProperty("--we-left-sidebar-fidelity", String(glassFidelity * floorScale));
   }
 
   // 标题栏液态玻璃：壳层顶栏（AppFrame 那个 grid 容器，锚点是**运行时探针**打的
   // `data-we-titlebar-anchor` —— 宿主类名是 CSS-module 构建哈希、跨构建漂移，写死必然在
-  // 下次升级静默失效（#235）；探针见 glass-layer.js 的 findTitlebarFrame）默认只是那条不透明的
+  // 下次升级静默失效；探针见 glass-layer.js 的 findTitlebarFrame）默认只是那条不透明的
   // 底色（上面主包 src/styles/shell.js 的「外壳画布底」把外壳画布清成 transparent 之后，这一层是唯一
   // 必须保留底色的面）。
   // 打开后 CSS 把它换成**与其余面板同一张配方表**，且与左侧栏那条**逐条同形**
@@ -293,7 +352,7 @@ function applyGlass(selection, s) {
   s.setProperty("--we-sidebar-tint", sidebarTint.toFixed(1) + "%");
   if (selection.sidebarGlass) document.body.setAttribute("data-we-sidebar-glass", "on");
   else document.body.removeAttribute("data-we-sidebar-glass");
-  // 侧栏全透明（issue #137）：独立于「要不要玻璃」的第三态门控 —— 玻璃开着时它把
+  // 侧栏全透明：独立于「要不要玻璃」的第三态门控 —— 玻璃开着时它把
   // 地板/色染/釉光三组变量在侧栏子树里就地归零，玻璃关着时它接管右栏那条原生
   // 不透明兜底。与 data-we-sidebar-glass 一样是"值与门正交"的属性；配对的卸载
   // 撤除在玻璃行为层的 disposeGlassLayer（漏撤 ⇒ 插件卸载后规则组照旧生效）。
@@ -308,19 +367,6 @@ function applyGlass(selection, s) {
   // 整组都挂在这个门上 ⇒ W5「关 ⇒ 回退干净」成立。
   if (selection.floaterSolidBase !== false) document.body.setAttribute("data-we-floater-solid", "on");
   else document.body.removeAttribute("data-we-floater-solid");
-
-  // ── 插件市场（dsh-market）吸顶条下的内容裁切（设置键 marketStickyClip / marketStickyFade）──
-  // 玻璃把层令牌换成半透明后，市场的吸顶行（搜索框 + 分类 pill）也是半透明的：卡片墙从
-  // 底下滚过时，卡片文字直接透上来压在搜索框上。给吸顶行补实底能修，但那行就不再是玻璃
-  // 了 ⇒ 换成"把吸顶行下面的那层内容裁掉"：吸顶行照旧半透明，下面没有东西可透。
-  // ⚠️ 门是**属性在不在**，属性值是渐隐带宽度 px：0 是有效值（= 硬切口），所以不能像
-  //    data-we-floater-solid="on" 那样拿值当门 —— 0 与"关"是两件不同的事。
-  // DOM 行为在 glass-market-sticky.js：它只读这个属性，不读 settings（"读谁"只在这里决定）。
-  // 配对撤除：disposeGlassLayer（属性）+ stopMarketStickyClip（宿主元素上的 mask）。
-  if (selection.marketStickyClip !== false) {
-    const fade = Number(selection.marketStickyFade);
-    document.body.setAttribute("data-we-market-sticky", String(Number.isFinite(fade) ? Math.max(0, fade) : 26));
-  } else document.body.removeAttribute("data-we-market-sticky");
 
   // ── 插件自身浮层的**按面**釉层变量 ───────────────────────────────────────────
   // 该面的 CSS 现在读 `var(--we-floaters-<x>, <原全局表达式>)`（src/styles/quick.js 的

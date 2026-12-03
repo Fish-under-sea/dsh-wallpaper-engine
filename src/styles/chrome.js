@@ -1,7 +1,7 @@
 /**
  * styles-chrome.js —— 样式域模块 **CHROME**。
  *
- * 内容（ADR-0016 第四刀玻璃段出户后）：统一控件 token · DSH corner-shape 兼容(#74)。整窗玻璃与插件源浮层随玻璃包走。
+ * 内容（ADR-0016 第四刀玻璃段出户后）：统一控件 token · DSH corner-shape 兼容。整窗玻璃与插件源浮层随玻璃包走。
  *
  * 拼装契约（样式族 7 个域模块共享，组装点见 src/styles.js）：
  *   · 构建期按 INLINE_MODULES 顺序把族内文件**原样内联进同一工厂作用域**，模块之间不 import，靠扁平符号协作
@@ -20,19 +20,59 @@
  */
 const CSS_CHROME = `  /* Picker chrome. */
   .we-picker {
-    /* issue #127：设置窗整窗规则把 --we-accent 掐成 initial（不泄漏给窗内第三方
+    /* ：设置窗整窗规则把 --we-accent 掐成 initial（不泄漏给窗内第三方
        分区）—— 我们的 picker 子树在这里从 body 的原件重新别名，消费面不变。 */
     --we-accent: var(--we-accent-src, #4f8cff);
-    /* ── 统一控件 token：一套高度/圆角/墨色词汇贯穿全部控件 ──
-       墨色走宿主主题 token（明暗主题都可读），强调色只用于选中态/激活态。 */
+    /* ── 统一控件 token：一套高度/圆角/字阶/墨色词汇贯穿设置页与侧边栏 ──
+       墨色走宿主主题 token（明暗主题都可读），强调色只用于主操作/选中态/激活态。
+       字阶固定 5 档（面板主标题 / 一级分组标题 / 二级项标签 / 常规正文控件 / 三级说明与读数），
+       避免各处零散 em 叠加导致一二级主次倒挂或三级说明缩到不可读。 */
     --we-ui-h: 30px;
     --we-ui-radius: 8px;
+    --we-radius-card: 12px;
+    --we-fs-title: 15px;
+    --we-fs-h1: 13px;
+    --we-fs-h2: 12.5px;
+    --we-fs-body: 12px;
+    --we-fs-caption: 11px;
+    --we-lh-tight: 1.25;
+    --we-lh-normal: 1.45;
     --we-ink: var(--dsw-alias-label-primary, inherit);
     --we-ink-2: var(--dsw-alias-label-secondary, rgba(128, 128, 128, 0.9));
-    --we-ink-3: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.65));
+    --we-ink-3: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.72));
+    display: flex; flex-direction: column; gap: 12px;
+    font-size: 13px; line-height: var(--we-lh-normal, 1.45);
+    color: var(--we-ink, inherit);
   }
+  /* 防止小窗口受限高度容器里 flex 子项被压扁：各层按自然高度排布，由外层设置内容列滚动。 */
+  .we-picker > * { flex: 0 0 auto; }
   .we-picker__select { max-width: 100%; }
   .we-picker__row { display: flex; gap: 8px; align-items: center; }
+  /* 确认行（删除两段式）专属强调：常驻 = 微弱 accent 底 + 左竖条 + 圆角，让它
+     从普通说明行里跳出来；出现时再脉冲两次（accent 环 + 底色闪）把视线从网格
+     操作点引到顶部确认行 —— 2026-12-01「点了删除没反应」的目检反馈就是它长得
+     跟普通说明行一模一样。reduced-motion 只去掉脉冲，常驻强调保留。 */
+  .we-picker__confirm-row {
+    position: relative;
+    padding: 8px 10px 8px 14px;
+    border-radius: 8px;
+    background: rgba(79, 140, 255, 0.10);
+    animation: we-confirm-pulse 1.6s ease-out 1;
+  }
+  .we-picker__confirm-row::before {
+    content: ""; position: absolute; left: 0; top: 6px; bottom: 6px;
+    width: 3px; border-radius: 2px;
+    background: var(--we-accent, #4f8cff);
+  }
+  @keyframes we-confirm-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 transparent; }
+    18% { box-shadow: 0 0 0 2px var(--we-accent, #4f8cff); background: rgba(79, 140, 255, 0.20); }
+    38% { box-shadow: 0 0 0 0 transparent; background: rgba(79, 140, 255, 0.08); }
+    58% { box-shadow: 0 0 0 2px var(--we-accent, #4f8cff); background: rgba(79, 140, 255, 0.18); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .we-picker__confirm-row { animation: none; background: rgba(79, 140, 255, 0.14); }
+  }
   /* 抽帧转码下载/转码进度条. */
   .we-picker__prog { gap: 8px; }
   .we-picker__prog-track {

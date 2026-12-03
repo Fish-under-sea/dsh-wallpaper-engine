@@ -208,9 +208,18 @@ function main() {
       && Number(lightVars[1]) === FLOOR_JS.light && Number(darkVars[1]) === FLOOR_JS.dark,
     'css=' + JSON.stringify(lightVars && Number(lightVars[1])) + '/' + JSON.stringify(darkVars && Number(darkVars[1]))
       + ' js=' + FLOOR_JS.light + '/' + FLOOR_JS.dark);
-  check('F1e both theme blocks compose the floor with --we-glass-fidelity (default 1 = 逐位现状)',
-    CSS.split(FLOOR_COMPOSED).length === 3,
-    'composed declarations=' + (CSS.split(FLOOR_COMPOSED).length - 1) + ' (expect 2: light + dark)');
+  // #405：左栏「玻璃透明度」80–100% 段要在**本面**放开地板，于是左栏浅 / 深两条规则把
+  // --we-glass-fidelity 换成"全局保真度 × 系数"后，照标准形态重算一次地板。
+  // 组合式因此有四种**归属**（body 两个主题块 + 左栏两条），归属照样卡死：第五处仍判红。
+  const FLOOR_VALUE = FLOOR_COMPOSED.replace('--we-readability-floor: ', '').replace(/;$/, '');
+  const composedRules = rulesWithProp('--we-readability-floor')
+    .filter((r) => declValue(r.body, '--we-readability-floor') === FLOOR_VALUE);
+  const cleanHeader = (h) => h.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+  const globalComposed = composedRules.filter((r) => /^body(\[data-ds-dark-theme\])?$/.test(cleanHeader(r.header)));
+  const surfaceComposed = composedRules.filter((r) => cleanHeader(r.header).includes('data-we-left-sidebar'));
+  check('F1e both theme blocks compose the floor with --we-glass-fidelity (default 1 = 逐位现状); #405 adds the two left-sidebar recomputations',
+    globalComposed.length === 2 && surfaceComposed.length === 2 && composedRules.length === 4,
+    'composed=' + composedRules.length + ' (global=' + globalComposed.length + ' · left-sidebar=' + surfaceComposed.length + ')');
   // F1f: 对话栏专属对（chatGlassFidelity 解耦）——组合形态与全局逐字同构，只换变量名。
   const CHAT_COMPOSED = '--we-chat-readability-floor: calc(var(--we-readability-floor-base) * var(--we-chat-glass-fidelity, 1));';
   check('F1f both theme blocks declare the chat-scoped floor/base pair (composed with --we-chat-glass-fidelity, default 1)',
@@ -1380,6 +1389,34 @@ function main() {
     const legacy = ['#fafafa', '#75e6f5', '#2de8eb'].map((v) => contrast(v, PANEL_BG));
     check('F11 negative control: 旧的作者自用亮色会被同一条阈值判红',
       legacy.every((r) => r < 4.5), legacy.map((r) => r.toFixed(2) + ':1').join(' / '));
+  }
+
+  // ── I: 对话区薄纱（chatVeil）：常驻可调的整列承载面，0 = 现状 ─────────────
+  // 两条失败路线（描边糊 / 按需开关边缘突兀）之后选的第三条：不是"失败时才出现"的
+  // 补丁，而是用户自己调的常驻薄纱。0 时权重为 0 ⇒ 与接线前逐字节一致。
+  {
+    const rule = CSS.match(/body\[data-we-wallpaper\] :is\([\s\S]{0,400}?\[data-conversation-scroll\][\s\S]{0,400}?header:has\(\[data-conversation-tabs\]\)[\s\S]{0,200}?background-color:\s*color-mix\(in srgb,\s*var\(--we-chat-veil-base\)\s*calc\(var\(--we-chat-veil, 0\) \* 100%\),\s*transparent\)/);
+    check('I1 对话区薄纱只挂壁纸门、用可调权重（0 = 完全透明，等于接线前）',
+      !!rule, rule ? 'rule present' : 'rule missing');
+    const writes = /if \(Number\(selection\.chatVeil\) > 0\) s\.setProperty\("--we-chat-veil"/.test(SRC);
+    const removes = /else s\.removeProperty\("--we-chat-veil"\)/.test(SRC)
+      && /s\.removeProperty\("--we-chat-veil"\);/.test(SRC);
+    check('I2 变量由 applyEffects 按值写出、0 时整份撤掉（不留恒 0 的 paint 层）',
+      writes && removes, 'write=' + writes + ' remove=' + removes);
+    const def = /chatVeil: 0,/.test(SRC);
+    const kind = /chatVeil: \{ kind: 'num', min: 0, max: 90 \}/.test(SRC);
+    check('I3 默认 0（关闭 = 与接线前一致）、量程 0–90', def && kind,
+      'default=' + def + ' kind=' + kind);
+    // 负向钉死：不许再有"固定舞台薄纱"用 !important 盖住用户滑杆（prismux 2c 回归）。
+    check('I4 浅/深主题不得再用固定薄纱覆盖 chatVeil', !/--we-stage-readability-veil/.test(CSS),
+      /--we-stage-readability-veil/.test(CSS) ? '固定薄纱仍在' : '固定薄纱已移除');
+    // 基色必须是按明暗主题的中性底：取玻璃染色（--we-readability-base/--we-surface-tint-*）
+    // 时，浅色模式会拿到用户的深色玻璃色 ⇒ 薄纱变黑（实测）。
+    const lightBase = /body\[data-we-wallpaper\] \{\s*--we-chat-veil-base: #f8fafc;/.test(CSS);
+    const darkBase = /body\[data-we-wallpaper\]\[data-ds-dark-theme\] \{\s*--we-chat-veil-base: #0e1118;/.test(CSS);
+    const notTint = !/--we-chat-veil-base: var\(--we-readability-base/.test(CSS);
+    check('I5 薄纱基色按明暗主题固定，不取玻璃染色', lightBase && darkBase && notTint,
+      'light=' + lightBase + ' dark=' + darkBase + ' notTint=' + notTint);
   }
 
   const failed = results.filter((r) => !r.ok);

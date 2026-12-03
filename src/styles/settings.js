@@ -89,7 +89,7 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
   .we-picker__playlist-select { flex: 1; min-width: 0; }
   .we-picker__filter-row { flex-wrap: wrap; flex-shrink: 0; }
   .we-picker__filter-row .we-picker__playlist-select { flex: 1 1 130px; }
-  /* 内容分级：下拉 + 多档勾选（v7 起 contentRatingFilter 是数组）。2026-10-30 用户口径：
+  /* 内容分级：下拉 + 多档勾选（contentRatingFilter 是数组）。用户口径：
      四枚胶囊铺在筛选行里观感差 ⇒ 收进下拉。summary 去掉原生三角；勾选行复用「弹层行」
      的两枚令牌（--we-popup-row-bg / -ink，深色档由 effects.js 按主题挑）。 */
   .we-picker__rating-menu, .we-picker__type-menu, .we-picker__folder-menu { position: relative; flex: 0 1 auto; min-width: 0; }
@@ -111,7 +111,7 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
   /* 文件夹：摘要显示夹子名，比档名长 ⇒ 宽一档。 */
   .we-picker__folder-btn { width: 150px; }
   /* 摘要文字是 flex 项：必须给 min-width:0 + 省略号，否则长档名会把按钮撑宽
-     （用户口径 2026-10-30：候选框限宽 + 文字省略）。 */
+     （候选框限宽 + 文字省略）。 */
   .we-picker__rating-text, .we-picker__folder-text {
     flex: 1 1 auto; min-width: 0; overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap;
@@ -161,23 +161,25 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
     box-sizing: border-box; height: var(--we-ui-h, 30px); padding: 0 12px;
     border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35));
     border-radius: var(--we-ui-radius, 8px); background: transparent;
-    color: var(--we-ink, inherit); font: inherit; font-size: 0.82em; line-height: 1;
+    color: var(--we-ink, inherit); font: inherit; font-size: var(--we-fs-body, 12px); font-weight: 500; line-height: 1;
     text-decoration: none; white-space: nowrap; cursor: pointer;
-  }
   }
   .we-picker__btn:hover { background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.12)); }
   .we-picker__btn:disabled { opacity: 0.45; cursor: default; }
-  /* 音乐开关处于「开」时用 accent 色描边，一眼可辨但不抢主按钮。 */
+  /* 开关/切换按钮处于「开」时用主墨色保证 WCAG AA 对比度，accent 仅作用于描边与柔底。 */
   .we-picker__btn.is-on {
     border-color: var(--we-accent, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35)));
-    color: var(--we-accent, inherit);
+    background: color-mix(in srgb, var(--we-accent, #4f8cff) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--we-accent, #4f8cff) 24%, transparent);
+    color: var(--we-ink, inherit);
+    font-weight: 600;
   }
   .we-picker select {
     appearance: none; -webkit-appearance: none;
     height: var(--we-ui-h, 30px); padding: 0 8px;
     border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35));
     border-radius: var(--we-ui-radius, 8px); background: transparent;
-    color: var(--we-ink, inherit); font-size: 0.82em;
+    color: var(--we-ink, inherit); font-size: var(--we-fs-body, 12px);
     cursor: pointer;
   }
   .we-picker select:hover { background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.12)); }
@@ -203,7 +205,7 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
   }
   /* 选中行单钉：UA 用 Highlight 蓝画 option:checked，不吃上面那对行令牌。填充读
      --we-accent-src 而**不是** --we-accent —— 设置窗那个作用域块末尾把 --we-accent 主动
-     掐成 initial、块内既有消费一律走 -src，而 #164 的复现入口恰在窗内：读 --we-accent
+     掐成 initial、块内既有消费一律走 -src，而复现入口恰在窗内：读 --we-accent
      会恒落到兜底色，既与用户配色脱钩、又与**跟随用户的**墨色错配。墨读
      --we-popup-row-checked-ink，由 effects.js 的 weCheckedRowInk 按**实算对比度取大**
      在纯黑 / 纯白之间下发（刻意不沿用按钮那条 0.45 阈值：中亮度 accent 上白字只有
@@ -225,7 +227,10 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
     background-color: var(--we-popup-row-bg, #ffffff);
     color: var(--we-popup-row-ink, #1f2328);
   }
-  .we-picker__hint { font-size: 0.8em; color: var(--we-ink-3, rgba(128, 128, 128, 0.75)); }
+  .we-picker__hint {
+    font-size: var(--we-fs-caption, 11px); line-height: var(--we-lh-normal, 1.45);
+    color: var(--we-ink-3, rgba(128, 128, 128, 0.72));
+  }
   /* 「当前壁纸实时帧」微缩预览：就是切换途中 / live 首帧前显示的那张静帧。
      固定 16:9 小图 + 细边框，居中放在控件行里（行已 --wrap，窄面板会自动折行）。 */
   .we-picker__frame-shot {
@@ -247,14 +252,14 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
   }
   /* Text inputs (搜索 / 路径 / 列表名称): match the flat control style. */
   .we-picker__text {
-    height: var(--we-ui-h, 30px); padding: 0 8px;
+    height: var(--we-ui-h, 30px); padding: 0 10px;
     border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35));
     border-radius: var(--we-ui-radius, 8px); background: transparent;
-    color: var(--we-ink, inherit); font-size: 0.82em;
+    color: var(--we-ink, inherit); font-size: var(--we-fs-body, 12px);
   }
   .we-picker__search { flex: 1 1 150px; min-width: 0; }
-  .we-picker__error { font-size: 0.82em; opacity: 0.9; color: #e5534b; }
-  .we-picker__note { font-size: 0.8em; opacity: 0.85; color: var(--we-accent, var(--dsw-alias-brand-primary, #4f8cff)); }
+  .we-picker__error { font-size: var(--we-fs-body, 12px); line-height: var(--we-lh-normal, 1.45); opacity: 0.92; color: #e5534b; }
+  .we-picker__note { font-size: var(--we-fs-caption, 11px); line-height: var(--we-lh-normal, 1.45); opacity: 0.9; color: var(--we-accent, var(--dsw-alias-brand-primary, #4f8cff)); }
 
   /* ── 设置页顶部标题卡（名称 + 可播放计数 + 说明）──────────────────────────
      #333：标题排版住主包，不随玻璃子包启停。玻璃子包被禁用时玻璃 CSS 不再注入，
@@ -263,33 +268,56 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
      玻璃包只负责玻璃外观，不再重复这份几何。 ── */
   .we-picker__card-shell { display: block; }
   .we-picker__card-head {
-    display: flex; align-items: baseline; gap: 8px;
-    padding-bottom: 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
+    display: flex; align-items: center; gap: 10px;
+    padding: 2px 2px 12px;
+    border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
   }
   .we-picker__card-name {
-    font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary, inherit);
+    font-size: var(--we-fs-title, 15px); font-weight: 700; letter-spacing: -0.01em;
+    line-height: var(--we-lh-tight, 1.25);
+    color: var(--we-ink, var(--dsw-alias-label-primary, inherit));
   }
   .we-picker__card-badge {
-    font-size: 11px; font-weight: 500; color: var(--dsw-alias-label-secondary, #6b7280);
+    font-size: var(--we-fs-caption, 11px); font-weight: 600; line-height: 1.2;
+    color: var(--we-ink, inherit);
+  }
+  /* 计数微胶囊收窄到卡头子项，避免污染缩略图卡片的同名角标；文字走主墨色保浅/深色 ≥7:1 对比度。 */
+  .we-picker__card-head > .we-picker__card-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 2px 8px; border-radius: 999px;
+    background: color-mix(in srgb, var(--we-accent, #4f8cff) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--we-accent, #4f8cff) 32%, transparent);
   }
   .we-picker__card-desc {
-    margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-tertiary, #6b7280);
+    margin-left: auto;
+    font-size: var(--we-fs-caption, 11px); line-height: var(--we-lh-tight, 1.25);
+    color: var(--we-ink-3, var(--dsw-alias-label-tertiary, #6b7280));
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
 
-  /* ── Visual grouping: sections with a hairline divider + quiet label. ── */
-  .we-picker__section { display: flex; flex-direction: column; gap: 10px; }
-  .we-picker__section + .we-picker__section {
-    border-top: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
-    padding-top: 12px;
+  /* ── Visual grouping: sections as light rounded cards (32% tint keeps wallpaper glass translucent). ── */
+  .we-picker__section {
+    display: flex; flex-direction: column; gap: 10px; flex: 0 0 auto;
+    padding: 12px 14px;
+    border-radius: var(--we-radius-card, 12px);
+    border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24)) 85%, transparent);
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.08)) 32%, transparent);
   }
-  .we-picker__section-head { display: flex; align-items: center; }
+  .we-picker__section + .we-picker__section {
+    margin-top: 0;
+  }
+  .we-picker__section-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
   .we-picker__section-label {
-    /* 节标题必须**大于**行标签（ctl-label 0.88em）—— 0.72em 那版反而比正文小，
-       「找路」层级倒挂（用户口径：红圈那批标题要一眼跳出来）。 */
-    font-size: 1.1em; font-weight: 600; letter-spacing: 0.04em;
-    /* 分组标题是「找路」信息而非装饰：次级墨色保证暗玻璃上可读。 */
-    color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
+    /* 一级分组标题：主墨色 + 600 字重 + 左侧 accent 指示条，明确高于二级控件标签，
+       避免早先用次级灰墨色导致的一二级主次倒挂。 */
+    position: relative; display: inline-flex; align-items: center; gap: 7px;
+    font-size: var(--we-fs-h1, 13px); font-weight: 600; letter-spacing: 0.01em;
+    line-height: var(--we-lh-tight, 1.25);
+    color: var(--we-ink, inherit);
+  }
+  .we-picker__section-label::before {
+    content: ""; width: 3px; height: 12px; border-radius: 999px; flex: 0 0 auto;
+    background: var(--we-accent, #4f8cff); opacity: 0.85;
   }
   /* ── 可折叠节头（侧栏「外观」页默认收起的整节，如「全局字体」）：
      整行可点（role=button + aria-expanded 挂在头上），箭头随开合旋转；
@@ -298,7 +326,7 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
      scrollWidth 撑出横向滚动条 —— 实测 320 → 332）；左右 padding 收紧即可。 ── */
   .we-picker__section-head--toggle {
     cursor: pointer; user-select: none;
-    border-radius: 6px; padding: 2px 4px;
+    border-radius: 8px; padding: 4px 6px;
     transition: background-color 0.15s ease;
   }
   .we-picker__section-head--toggle:hover {
@@ -308,11 +336,151 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
     outline: 2px solid var(--we-accent, #4f8cff); outline-offset: 1px;
   }
   .we-picker__section-caret {
-    margin-left: auto; font-size: 0.72em;
-    color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
-    transition: transform 0.15s ease;
+    margin-left: auto; font-size: 11px; line-height: 1;
+    color: var(--we-ink-3, rgba(128, 128, 128, 0.78));
+    transition: transform 0.15s ease, color 0.15s ease;
   }
-  .we-picker__section-caret.is-open { transform: rotate(180deg); }
+  .we-picker__section-head--toggle:hover .we-picker__section-caret { color: var(--we-ink, inherit); }
+  .we-picker__section-caret.is-open { transform: rotate(180deg); color: var(--we-ink-2, inherit); }
+  /* ── 节内子分组：长分组（如「画面」「玻璃 UI」）按逻辑切分为清晰子块，
+     三级子标题克制弱化，与一级节标题、二级控件标签拉开明确主次。 ── */
+  .we-picker__subgroup {
+    display: flex; flex-direction: column; gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22)) 68%, transparent);
+  }
+  .we-picker__section-head + .we-picker__subgroup,
+  .we-picker__subgroup--first {
+    padding-top: 2px; border-top: 0;
+  }
+  .we-picker__subgroup-title {
+    font-size: var(--we-fs-caption, 11px); font-weight: 600;
+    letter-spacing: 0.04em; line-height: 1.25;
+    color: var(--we-ink-3, rgba(128, 128, 128, 0.78));
+  }
+  .we-picker__subdivider {
+    height: 1px; flex: 0 0 auto;
+    background: color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22)) 68%, transparent);
+  }
+  /* 玻璃兼容 / 区域折射等原生折叠块统一为圆角轻容器，消除浏览器裸 details 观感。 */
+  .we-picker__surface-policy {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 8px 10px; border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24)) 80%, transparent);
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.06)) 36%, transparent);
+  }
+  .we-picker__surface-policy > summary {
+    cursor: pointer; user-select: none;
+    font-size: var(--we-fs-body, 12px); font-weight: 600; line-height: 1.3;
+    color: var(--we-ink-2, inherit);
+  }
+  .we-picker__surface-policy > p {
+    margin: 6px 0 2px; font-size: var(--we-fs-caption, 11px); line-height: 1.45;
+    color: var(--we-ink-3, rgba(128, 128, 128, 0.78));
+  }
+  .we-picker__surface-policy > ul {
+    margin: 4px 0 0; padding-left: 16px;
+    font-size: var(--we-fs-caption, 11px); line-height: 1.5;
+    color: var(--we-ink-3, rgba(128, 128, 128, 0.78));
+  }
+  /* ── Prismux 风格低频高级折叠抽屉（对标 AdvancedSettings）：卡片底一行干净入口，
+     默认收起消除首屏噪音，展开后以细顶线平滑衔接子项。 ── */
+  .we-picker__adv-fold {
+    margin-top: 2px;
+    border-top: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22)) 68%, transparent);
+    padding-top: 6px;
+  }
+  .we-picker__adv-fold > summary {
+    list-style: none; cursor: pointer; user-select: none;
+    display: flex; align-items: center; gap: 6px;
+    min-height: 28px; padding: 2px 6px; border-radius: 7px;
+    font-size: var(--we-fs-body, 12px); font-weight: 500; line-height: 1.3;
+    color: var(--we-ink-2, inherit);
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .we-picker__adv-fold > summary::-webkit-details-marker { display: none; }
+  .we-picker__adv-fold > summary::before {
+    content: "▸"; font-size: 11px; line-height: 1;
+    color: var(--we-ink-3, rgba(128, 128, 128, 0.78));
+    transition: transform 0.15s ease, color 0.15s ease;
+  }
+  .we-picker__adv-fold[open] > summary::before {
+    transform: rotate(90deg); color: var(--we-accent, #4f8cff);
+  }
+  .we-picker__adv-fold > summary:hover {
+    background: var(--we-hover-bg, rgba(128, 128, 128, 0.1));
+    color: var(--we-ink, inherit);
+  }
+  .we-picker__adv-fold-body {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 8px 2px 2px;
+  }
+  /* ── Prismux 风格玻璃分区胶囊选择器（对标 GlassZoneConfigurator）：
+     侧边栏默认单区聚焦，横向紧凑胶囊 + 已独立圆点指示 + 单区柔和卡片。 ── */
+  .we-gz {
+    display: flex; flex-direction: column; gap: 8px;
+    margin-top: 2px;
+  }
+  .we-gz__head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .we-gz__badge {
+    display: inline-flex; align-items: center;
+    padding: 2px 8px; border-radius: 999px;
+    font-size: var(--we-fs-caption, 11px); font-weight: 600; line-height: 1.25;
+    color: var(--we-ink-2, inherit);
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.12)) 55%, transparent);
+    border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.25)) 75%, transparent);
+  }
+  .we-gz__toggle {
+    appearance: none; border: 0; background: transparent; padding: 2px 6px; border-radius: 6px;
+    cursor: pointer; font: inherit; font-size: var(--we-fs-caption, 11px); font-weight: 500;
+    color: var(--we-ink-2, inherit);
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .we-gz__toggle:hover {
+    background: var(--we-hover-bg, rgba(128, 128, 128, 0.1));
+    color: var(--we-ink, inherit);
+  }
+  .we-gz__bar {
+    display: flex; flex-wrap: wrap; gap: 5px;
+  }
+  .we-gz__pill {
+    appearance: none; cursor: pointer; font: inherit;
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 26px; padding: 0 9px; border-radius: 999px;
+    font-size: var(--we-fs-caption, 11px); font-weight: 500; line-height: 1;
+    color: var(--we-ink-2, inherit);
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.3)) 85%, transparent);
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .we-gz__pill:hover {
+    background: var(--we-hover-bg, rgba(128, 128, 128, 0.1));
+    color: var(--we-ink, inherit);
+  }
+  .we-gz__pill.is-active {
+    color: var(--we-ink, inherit); font-weight: 600;
+    border-color: var(--we-accent, #4f8cff);
+    background: color-mix(in srgb, var(--we-accent, #4f8cff) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--we-accent, #4f8cff) 28%, transparent);
+  }
+  .we-gz__dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto;
+    background: color-mix(in srgb, var(--we-ink-3, rgba(128, 128, 128, 0.5)) 60%, transparent);
+  }
+  .we-gz__pill.is-custom .we-gz__dot {
+    background: var(--we-accent, #4f8cff);
+  }
+  .we-gz__card {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 9px 10px; border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.25)) 85%, transparent);
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.08)) 26%, transparent);
+  }
+  .we-gz__card.is-custom {
+    border-color: color-mix(in srgb, var(--we-accent, #4f8cff) 42%, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.25)));
+  }
   /* ── 侧栏窄栏兜底：展开「全局字体」后的排版角色表比栏宽，横向滚动而不是撑破面板。 ── */
   .we-qp__tabbody .we-picker__font-table { max-width: 100%; overflow-x: auto; }
 
@@ -327,18 +495,21 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
   }
   .we-tabs__pill {
     position: absolute; top: 3px; left: 3px; bottom: 3px;
-    border-radius: 8px;
-    background: var(--dsw-alias-bg-layer-3, rgba(255, 255, 255, 0.16));
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    border-radius: 7px;
+    background: var(--dsw-alias-bg-layer-3, rgba(255, 255, 255, 0.18));
+    box-shadow:
+      0 1px 4px rgba(0, 0, 0, 0.16),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      0 0 0 1px color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.25)) 60%, transparent);
     transition: transform 220ms var(--we-ease, cubic-bezier(0.16, 1, 0.3, 1));
     will-change: transform;
   }
   .we-tabs__tab {
     position: relative; z-index: 1; flex: 1 1 0; min-width: 0;
     height: 28px; padding: 0 4px; border: 0; background: transparent;
-    border-radius: 8px; cursor: pointer; white-space: nowrap;
-    font-size: 12px; line-height: 1;
-    color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
+    border-radius: 7px; cursor: pointer; white-space: nowrap;
+    font-size: 12px; font-weight: 500; line-height: 1;
+    color: var(--we-ink-2, rgba(128, 128, 128, 0.88));
     transition: color var(--we-dur-fast, 120ms) var(--we-ease, ease);
   }
   .we-tabs__tab:hover { color: var(--we-ink, inherit); }
@@ -352,13 +523,13 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
     from { opacity: 0; transform: translateY(4px); }
   }
 
-  /* ── 统一设置行：左「标签(+一句话说明)」、右控件；32px 触达高度。 ── */
+  /* ── 统一设置行：左「标签(+一句话说明)」、右控件；34px 舒适触达高度。 ── */
   .we-picker__ctl {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; min-height: 32px;
+    gap: 12px; min-height: 34px;
   }
   .we-picker__ctl--wrap { flex-wrap: wrap; row-gap: 8px; }
-  /* ── 分段控件在「左说明 / 右控件」行里的取宽口径（#253）────────────────────────
+  /* ── 分段控件在「左说明 / 右控件」行里的取宽口径────────────────────────
      说明可以是长句（max-content 会吃满整行），若控件仍用 flex:1（basis 0）就只能分到
      「剩余宽度」⇒ 三元组被压成几像素宽的窄格、文字互相截断。两条口径：
        · 普通段（2~5 键：播放速度 / 帧率档 / 圆角）：按内容等分，整组靠右，不被说明挤扁；
@@ -383,7 +554,7 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
   .we-picker__ctl--wrap > .we-picker__seg.we-picker__seg--corners-eq {
     grid-auto-columns: minmax(max-content, 1fr);
   }
-  /* 色板行独占整行、行内左对齐（#253）：与说明同排时短说明会把色板推到右端、长说明又把它
+  /* 色板行独占整行、行内左对齐：与说明同排时短说明会把色板推到右端、长说明又把它
      挤到下一行；右侧「自定义」在 564px 内容宽下会顶出面板。 */
   .we-picker__ctl--wrap > .we-picker__swatches { flex: 1 0 100%; }
   /* 禁用态的一整行（「全局 UI 配色」的「全局配色」行：开了「UI 配色自定义」后不由它说了算）。
@@ -391,19 +562,175 @@ const CSS_SETTINGS = `  /* ── 预设方案：两行四列的圆角表格（�
      "此刻是谁在决定颜色"。pointer-events:none 同时挡掉色板与取色器；渲染器那边也给了空
      处理器 —— 两道都有，样式万一挂了也不至于写脏配置。 */
   .we-picker__ctl--disabled { opacity: 0.45; pointer-events: none; }
-  .we-picker__ctl-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .we-picker__ctl-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .we-picker__ctl-label {
-    font-size: 0.88em; color: var(--we-ink, inherit);
+    font-size: var(--we-fs-h2, 12.5px); font-weight: 500;
+    line-height: var(--we-lh-tight, 1.25);
+    color: var(--we-ink, inherit);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .we-picker__ctl-hint {
-    /* 说明**允许换行**（#253）：564px 内容宽下 nowrap 会把长句截成省略号，用户看不到
-       后半句；换行后行高由内容撑开，标签仍单行（控件列宽度因此可预期）。 */
-    font-size: 0.7em; color: var(--we-ink-3, rgba(128, 128, 128, 0.65));
+    /* 说明**允许换行**：564px 内容宽下 nowrap 会把长句截成省略号，用户看不到
+       后半句；字号固定在三级 caption 档（11px）并给足 1.45 行高，玻璃底上清晰可读。 */
+    font-size: var(--we-fs-caption, 11px); line-height: var(--we-lh-normal, 1.45);
+    color: var(--we-ink-3, rgba(128, 128, 128, 0.72));
     overflow-wrap: anywhere; max-width: 100%;
   }
   .we-picker__ctl-side { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
   .we-picker__swatches { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+
+  /* ── 创意工坊视图（picker 内的 we-workshop__* 子树）──────────────────────────── */
+  .we-workshop__body { display: flex; flex-direction: column; gap: 8px; position: relative; }
+  /* 账号 / 下载工具状态条（搜索框上方常驻） */
+  .we-workshop__acct {
+    display: flex; flex-direction: column; gap: 4px; flex: none;
+    padding: 8px 10px; border-radius: 8px; font-size: var(--we-fs-body, 12px);
+    background: var(--we-field-bg, rgba(128,128,128,.08));
+    border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.18));
+  }
+  .we-workshop__acct-row {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  }
+  .we-workshop__acct-hint { opacity: .78; }
+  .we-workshop__acct-ok { color: #2e7d32; }
+  .we-workshop__acct-warn { color: #b26a00; }
+  .we-workshop__acct-pending { color: #b26a00; }
+  /* 按钮统一靠右（左侧文字 / 右侧按钮，两端分开）；margin-left:auto 把它推到行尾，
+     多按钮（直连/国内加速）时一起靠右排列。错误提示紧贴文字侧，不抢位。 */
+  .we-workshop__acct-btn { padding: 3px 12px; font-size: var(--we-fs-body, 12px); line-height: 1.5; margin-left: auto; }
+  .we-workshop__acct-btn + .we-workshop__acct-btn { margin-left: 6px; }
+
+  .we-workshop__toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .we-workshop__search {
+    flex: 1 1 160px; min-width: 120px; padding: 5px 9px; border-radius: 8px;
+    border: 1px solid var(--we-line, rgba(128,128,128,.28));
+    background: var(--we-field-bg, rgba(255,255,255,.06)); color: var(--we-ink, inherit);
+    font: inherit; font-size: var(--we-fs-body, 12px);
+  }
+  .we-workshop__select { flex: 0 0 auto; }
+  .we-workshop__filter-btn--on { border-color: var(--we-accent-src, #4f8cff); }
+  /* ── 左侧滑出筛选抽屉（参照 WallpaperEM FilterDrawer）：遮罩 + 面板从左侧滑入覆盖 ── */
+  .we-workshop__drawer-mask {
+    position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,0.25);
+    animation: we-ws-mask-in 200ms ease;
+  }
+  @keyframes we-ws-mask-in { from { opacity: 0; } to { opacity: 1; } }
+  .we-workshop__drawer {
+    position: absolute; top: 0; bottom: 0; left: 0; z-index: 21;
+    width: 260px; max-width: 85%; display: flex; flex-direction: column;
+    background: var(--we-drawer-bg, var(--dsw-alias-bg-layer-1, #f4f4f5));
+    border-right: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.3));
+    box-shadow: 4px 0 20px rgba(0,0,0,0.18);
+    animation: we-ws-drawer-in 220ms ease-out;
+  }
+  @keyframes we-ws-drawer-in { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+  .we-workshop__drawer-head {
+    display: flex; align-items: center; gap: 8px; flex: none;
+    padding: 10px 12px; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.22));
+  }
+  .we-workshop__drawer-title { font-size: var(--we-fs-h1, 13px); font-weight: 600; }
+  .we-workshop__drawer-actions { margin-left: auto; display: flex; gap: 6px; }
+  .we-workshop__drawer-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px; }
+  .we-workshop__fsec { padding: 6px 0; border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.12)); }
+  .we-workshop__fsec:last-child { border-bottom: 0; }
+  .we-workshop__fsec-head { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; }
+  .we-workshop__fsec-head::-webkit-details-marker { display: none; }
+  .we-workshop__fsec[open] > .we-workshop__fsec-head { margin-bottom: 6px; }
+  .we-workshop__fsec-title { font-size: var(--we-fs-body, 12px); font-weight: 600; opacity: 0.9; }
+  .we-workshop__fsec-count {
+    padding: 0 6px; font-size: 10px; border-radius: 8px;
+    background: var(--we-accent-src, #4f8cff); color: var(--we-accent-ink, #fff);
+  }
+  .we-workshop__filter-group { display: flex; flex-direction: column; gap: 4px; }
+  .we-workshop__filter-title { font-size: var(--we-fs-caption, 11px); opacity: .85; font-weight: 600; }
+  .we-workshop__chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .we-workshop__chip {
+    padding: 2px 9px; border-radius: 999px; font-size: var(--we-fs-caption, 11px); cursor: pointer;
+    border: 1px solid var(--we-line, rgba(128,128,128,.28));
+    background: transparent; color: inherit;
+  }
+  .we-workshop__chip--on { background: var(--we-accent-src, #4f8cff); color: var(--we-accent-ink, #fff); border-color: transparent; }
+  .we-workshop__results { display: flex; flex-direction: column; gap: 6px; }
+  /* 下载按钮：卡片是固定高 92px 的 overflow:hidden 容器，图片/类型/标题都是绝对定位。
+     按钮也必须绝对定位（压在标题栏右侧），否则会落到卡片外被裁掉 —— 用户实测"看不到下载按钮"。 */
+  /* 「已下载」标：卡片左上/右上角小徽标（picker 卡与侧栏卡共用）。绿色小圆角。 */
+  .we-workshop__downloaded {
+    position: absolute; left: 4px; bottom: 4px; z-index: 3;
+    padding: 1px 7px; font-size: 10px; line-height: 1.5; border-radius: 5px;
+    background: rgba(67, 160, 71, 0.92); color: #fff; pointer-events: none;
+  }
+  /* 右上角统一小标签：下载按钮 / 下载中状态 / 已下载 徽标（picker 卡与侧栏卡共用）。
+     统一放右上角，卡片底部只留标题，不再被按钮遮挡。 */
+  .we-workshop__action {
+    position: absolute; top: 4px; right: 4px; z-index: 3;
+    padding: 2px 8px; font-size: 10px; line-height: 1.45; border-radius: 5px;
+    border: 0; cursor: pointer; white-space: nowrap;
+  }
+  .we-workshop__action--dl { background: rgba(79, 140, 255, 0.95); color: #fff; }
+  .we-workshop__action--dl:hover { background: rgba(79, 140, 255, 1); }
+  .we-workshop__action--pending { background: rgba(0,0,0,0.55); color: #fff; pointer-events: none; }
+  .we-workshop__action--done { background: rgba(67, 160, 71, 0.95); color: #fff; pointer-events: none; }
+  .we-workshop__dl-btn.we-workshop__dl-btn--done { background: rgba(120,120,120,0.85); }
+  /* 已下载卡片：整卡可点启用（比仅徽标更明显的可交互暗示）。 */
+  .we-workshop__card--downloaded { cursor: pointer; }
+  .we-workshop__card--downloaded:hover { transform: scale(1.02); transition: transform 160ms ease; }
+
+  .we-workshop__dl-btn {
+    position: absolute; right: 4px; bottom: 4px; z-index: 3;
+    padding: 2px 9px; font-size: 10px; line-height: 1.45;
+    border: 0; border-radius: 5px; cursor: pointer;
+    background: rgba(79, 140, 255, 0.92); color: #fff;
+  }
+  .we-workshop__dl-btn:hover { background: rgba(79, 140, 255, 1); }
+  .we-workshop__dl-btn:disabled { background: rgba(120,120,120,0.85); cursor: default; }
+  .we-workshop__more { align-self: center; margin: 6px 0; }
+  .we-workshop__notice {
+    padding: 6px 10px; border-radius: 8px; font-size: var(--we-fs-body, 12px);
+    background: rgba(255,170,0,.12); border: 1px solid rgba(255,170,0,.35);
+  }
+  .we-workshop__error { color: #e5484d; font-size: var(--we-fs-caption, 11px); }
+  .we-workshop__install {
+    display: flex; flex-direction: column; gap: 8px; padding: 14px;
+    border: 1px dashed var(--we-line, rgba(128,128,128,.35)); border-radius: 10px;
+  }
+  .we-workshop__install-title { font-weight: 600; font-size: var(--we-fs-h1, 13px); }
+  .we-workshop__install-desc { font-size: var(--we-fs-body, 12px); line-height: 1.5; opacity: .9; }
+  .we-workshop__install-license { font-size: var(--we-fs-caption, 11px); opacity: .7; }
+  .we-workshop__install-btn { align-self: flex-start; }
+  .we-workshop__install-progress { display: flex; flex-direction: column; gap: 5px; }
+  .we-workshop__bar { height: 6px; border-radius: 3px; overflow: hidden; background: rgba(128,128,128,.25); }
+  .we-workshop__bar--inline { flex: 1 1 80px; height: 4px; }
+  .we-workshop__bar-fill { height: 100%; background: var(--we-accent-src, #4f8cff); transition: width .2s ease; }
+  .we-workshop__cred { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .we-workshop__cred-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .we-workshop__cred-actions { display: flex; gap: 6px; }
+  .we-workshop__tasks { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--we-line, rgba(128,128,128,.2)); padding-top: 8px; }
+  .we-workshop__task { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--we-fs-body, 12px); }
+  .we-workshop__task-title { font-weight: 600; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .we-workshop__guard { display: flex; align-items: center; gap: 6px; flex-basis: 100%; }
+  /* 登录面板（扫码为主 / 密码备用） */
+  .we-workshop__login { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; flex: 1 1 100%; min-width: 0; }
+  /* 面板内的输入框/操作行必须是**定高**的横排项，不能沿列方向 flex-grow —— 否则它们会
+     被拉伸成整列高的巨大方块（账号密码页签下的「Steam 用户名 / 密码」曾撑满整屏）。 */
+  .we-workshop__login > .we-workshop__search { flex: 0 0 auto; align-self: stretch; max-width: 320px; height: 32px; }
+  .we-workshop__login > .we-workshop__cred-actions { flex: 0 0 auto; }
+  /* 页签仍从左侧起排（靠左更符合「选项卡」习惯），上方两行与二维码、状态行整体居中。 */
+  .we-workshop__login-tabs { display: flex; gap: 6px; align-self: flex-start; }
+  .we-picker__btn--on { outline: 2px solid var(--we-accent-src, #4f8cff); outline-offset: -2px; }
+  .we-workshop__qr-tip { font-size: var(--we-fs-body, 12px); opacity: .82; text-align: center; }
+  /* 二维码：DD 打印的 Unicode 方块图。等宽 + 行高 1 + 字之间不留缝，方块才会拼成实心方阵。
+     方块字符在多数等宽字体里宽高约 1:2，故用 line-height:1 让竖向不留空、横向靠 font-size 撑开。 */
+  .we-workshop__qr {
+    margin: 0; padding: 10px; align-self: center;
+    font-family: "SFMono-Regular", "Menlo", "Consolas", "Courier New", monospace;
+    font-size: 5px; line-height: 1; letter-spacing: 0; white-space: pre;
+    background: #fff; color: #000; border-radius: 8px; overflow: auto; max-width: 100%;
+    user-select: none;
+  }
+  /* 二维码由 canvas 逐模块绘制，模块一定是正方形（<pre> 会受字体宽高比影响被拉长）。 */
+  .we-workshop__qr-canvas { display: block; margin: 0 auto; width: min(260px, 100%); height: auto; image-rendering: pixelated; background: #fff; border-radius: 8px; }
+  .we-workshop__qr-status { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; font-size: var(--we-fs-body, 12px); }
 
 `;
 

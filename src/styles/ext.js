@@ -24,15 +24,15 @@ const CSS_EXT = `
      自带一层极薄的玻璃底衬 —— 码图本身是**不透明白底 PNG**，深色主题下若直接
      贴在玻璃上会像一块补丁，故给它圆角 + 边框 + 一点呼吸空间。 */
   .we-about__lead { display: flex; flex-direction: column; gap: 8px; }
-  .we-about__lead-title { font-size: 0.95em; font-weight: 600; color: var(--we-ink, inherit); }
-  .we-about__p { margin: 0; font-size: 0.82em; line-height: 1.65; color: var(--we-ink-2, rgba(128, 128, 128, 0.9)); }
+  .we-about__lead-title { font-size: var(--we-fs-title, 15px); font-weight: 600; line-height: var(--we-lh-tight, 1.25); color: var(--we-ink, inherit); }
+  .we-about__p { margin: 0; font-size: var(--we-fs-body, 12px); line-height: 1.65; color: var(--we-ink-2, rgba(128, 128, 128, 0.9)); }
   .we-about__credits { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
-  .we-about__credit { font-size: 0.8em; line-height: 1.6; color: var(--we-ink-2, rgba(128, 128, 128, 0.9)); }
+  .we-about__credit { font-size: var(--we-fs-body, 12px); line-height: 1.6; color: var(--we-ink-2, rgba(128, 128, 128, 0.9)); }
   .we-about__star-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .we-about__star { font-size: 0.85em; font-weight: 600; }
+  .we-about__star { font-size: var(--we-fs-h2, 12.5px); font-weight: 600; }
   /* 实时 star 数（宿主代取）：跟着按钮同一行，数字用等宽数字位避免跳数时抖动。 */
   .we-about__stars {
-    font-size: 0.85em; font-weight: 600; color: var(--we-ink, inherit);
+    font-size: var(--we-fs-h2, 12.5px); font-weight: 600; color: var(--we-ink, inherit);
     font-variant-numeric: tabular-nums;
   }
   /* 仓库地址：可选中、可整段复制的裸文本（外链唤起与否不由插件说了算 ⇒ 留兜底）。 */
@@ -41,26 +41,29 @@ const CSS_EXT = `
     display: block; padding: 6px 8px; border-radius: var(--we-ui-radius, 8px);
     border: 1px dashed var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35));
     background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.08));
-    font-size: 0.75em; line-height: 1.4; color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
+    font-size: var(--we-fs-caption, 11px); line-height: 1.45; color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
     user-select: text; word-break: break-all;
   }
-  /* 两张二维码并排（各 240px 起），容器不够宽就换行堆叠 —— 抽屉那种窄壳里
-     一张一行，码图反而更大（扫码成功率优先于"排得整齐"）。 */
-  .we-about__qr-row { display: flex; flex-wrap: wrap; gap: 12px; }
+  /* 两张二维码**水平并排**（各 130px 起、等宽拉伸）——「两个群任选一个」并排比竖排更
+     符合直觉；360px 抽屉里两列各约 150px，扫码仍够。只有容器窄到放不下才换行堆叠。 */
+  .we-about__qr-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; }
   .we-about__qr {
-    flex: 1 1 240px; min-width: 0; margin: 0;
+    flex: 1 1 130px; min-width: 0; margin: 0;
     display: flex; flex-direction: column; align-items: center; gap: 6px;
-    padding: 10px 10px 8px;
+    padding: 8px 8px 6px;
     border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.28));
     border-radius: 12px; background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.08));
   }
-  .we-about__qr-title { font-size: 0.78em; color: var(--we-ink, inherit); text-align: center; }
+  .we-about__qr-title { font-size: var(--we-fs-body, 12px); font-weight: 500; color: var(--we-ink, inherit); text-align: center; }
   .we-about__qr-img {
-    display: block; width: 100%; height: auto; max-width: 320px;
-    /* 码图自带白底：圆角 + 白底让它在深色主题里也读得出边界。 */
+    display: block; width: 100%; height: auto; max-width: 260px;
+    /* 两张码的原始比例不同（QQ 702×852、抖音 748×748）：统一成正方形展示盒 + contain，
+       两码高度一致、卡片等高；码图自带白底，补白与码底同色，看不出接缝。
+       圆角 + 白底还能让码在深色主题里读得出边界。 */
+    aspect-ratio: 1 / 1; object-fit: contain;
     border-radius: 10px; background: #fff;
   }
-  .we-about__qr-hint { font-size: 0.7em; color: var(--we-ink-3, rgba(128, 128, 128, 0.65)); text-align: center; }
+  .we-about__qr-hint { font-size: var(--we-fs-caption, 11px); color: var(--we-ink-3, rgba(128, 128, 128, 0.72)); text-align: center; }
   .we-about__foot { text-align: center; }
 
   /* ── 「扩展」页签：模块槽位（注册表见 panel-tabs.js 的 extensionModules()）──
@@ -69,13 +72,13 @@ const CSS_EXT = `
      所以下面这几条在没有模块的版本里没有渲染对象。 */
   .we-ext { display: flex; flex-direction: column; gap: 10px; }
   .we-ext__module {
-    display: flex; flex-direction: column; gap: 6px; padding: 10px;
+    display: flex; flex-direction: column; gap: 8px; padding: 12px 14px;
     border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.28));
-    border-radius: 12px; background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.08));
+    border-radius: var(--we-radius-card, 12px); background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.08));
   }
   .we-ext__module-head { display: flex; align-items: center; gap: 8px; }
-  .we-ext__module-title { font-size: 0.85em; font-weight: 600; color: var(--we-ink, inherit); }
-  /* 模块级重置按钮（issue #192）↺：外观各节的节头与扩展模块头**共用同一枚**。
+  .we-ext__module-title { font-size: var(--we-fs-h1, 13px); font-weight: 600; line-height: var(--we-lh-tight, 1.25); color: var(--we-ink, inherit); }
+  /* 模块级重置按钮↺：外观各节的节头与扩展模块头**共用同一枚**。
      margin-left: auto 把它推到行尾（两者都是 flex 行）。
      ⚠️ 与折叠三角同排时**必须让位**（见下面那条相邻选择器）：三角也靠 margin-left: auto
      推右，两个 auto 在同一 flex 行里会**均分**剩余空间 —— ↺ 于是停在行中间，而"主题"
@@ -86,7 +89,7 @@ const CSS_EXT = `
     margin-left: auto; flex: 0 0 auto;
     width: 24px; height: 24px; padding: 0; line-height: 1;
     display: inline-flex; align-items: center; justify-content: center;
-    font-size: 1em; cursor: pointer;
+    font-size: 13px; cursor: pointer;
     border-radius: 999px; corner-shape: round;
     border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.28));
     background: transparent; color: var(--dsw-alias-label-secondary, inherit);
@@ -105,10 +108,10 @@ const CSS_EXT = `
      它是**操作区**不是分组卡（语义更准），同时那些按"分组卡位置"取窗口的判据不会被它干扰
      （3D 效果那一页正好有三张分组卡 + 本节排在末尾，用同名类名会挤掉「背景」）。 */
   .we-picker__section-reset-label {
-    font-size: 0.85em; font-weight: 600; color: var(--we-ink, inherit);
+    font-size: var(--we-fs-h1, 13px); font-weight: 600; line-height: var(--we-lh-tight, 1.25); color: var(--we-ink, inherit);
   }
 
-  /* ── 「扩展」页签 · 性能监控（we-perf，src/ext-perf.js）──────────────────
+  /* ── 「扩展」页签 · 性能监控（we-perf，src/extensions/ext-perf.js）──────────────────
      四项读数两列网格：窄壳（抽屉）自动变一列。数值用等宽数字位，避免每秒刷新
      时整行宽度跳动；标签与数值的主次靠字号而不是新颜色（与设置行同一口径）。
      ⚠️ 本段注释不许出现反引号：整套样式文本是模板字符串，一个反引号就拼断 JS。 */
@@ -118,12 +121,12 @@ const CSS_EXT = `
   }
   @media (max-width: 420px) { .we-perf__grid { grid-template-columns: minmax(0, 1fr); } }
   .we-perf__item { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-  .we-perf__label { font-size: 0.78em; color: var(--we-ink-2, rgba(128, 128, 128, 0.9)); }
+  .we-perf__label { font-size: var(--we-fs-body, 12px); color: var(--we-ink-2, rgba(128, 128, 128, 0.9)); }
   .we-perf__value {
-    font-size: 0.85em; font-weight: 600; color: var(--we-ink, inherit);
+    font-size: var(--we-fs-h2, 12.5px); font-weight: 600; color: var(--we-ink, inherit);
     font-variant-numeric: tabular-nums;
   }
-  .we-perf__note { font-size: 0.72em; color: var(--we-ink-3, rgba(128, 128, 128, 0.65)); }
+  .we-perf__note { font-size: var(--we-fs-caption, 11px); color: var(--we-ink-3, rgba(128, 128, 128, 0.72)); }
 
   /* ── 性能监控悬浮窗（PerfFloat，挂在 body 下的独立 root）────────────────────
      浮在对话之上，标题栏可拖；不做左吸附翻转。背景用面板色（不透明度足够，
@@ -144,11 +147,11 @@ const CSS_EXT = `
     cursor: grab; touch-action: none;
   }
   .we-perf-float__head:active { cursor: grabbing; }
-  .we-perf-float__title { font-size: 0.82em; font-weight: 600; }
+  .we-perf-float__title { font-size: 12px; font-weight: 600; }
   .we-perf-float__close {
     width: 22px; height: 22px; padding: 0; line-height: 20px;
     border: 0; border-radius: 6px; background: transparent; cursor: pointer;
-    color: var(--we-ink-2, rgba(128, 128, 128, 0.9)); font-size: 1em;
+    color: var(--we-ink-2, rgba(128, 128, 128, 0.9)); font-size: 14px;
   }
   .we-perf-float__close:hover { background: var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.12)); }
   /* 玻璃皮（data-we-glass-floaters 门内）：小浮窗盖在对话/壁纸上方，不能直接
@@ -165,8 +168,8 @@ const CSS_EXT = `
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 30px rgba(0, 0, 0, 0.22);
   }
   .we-perf-float .we-perf__grid { gap: 5px 10px; }
-  .we-perf-float .we-perf__label { font-size: 0.72em; }
-  .we-perf-float .we-perf__value { font-size: 0.8em; }
+  .we-perf-float .we-perf__label { font-size: 11px; }
+  .we-perf-float .we-perf__value { font-size: 12px; }
   .we-perf-float .we-perf__note { padding-top: 1px; }
 
   /* ── 「扩展」页签 · 桌宠联动卡片（we-pet-link，包 pet-link/src/pet-link/extension-card.js）──
@@ -189,11 +192,11 @@ const CSS_EXT = `
     background: var(--we-surface, rgba(255,255,255,.03));
   }
   .we-pet-link__guide-title {
-    font-size: .82em; font-weight: 700; color: var(--we-ink, inherit);
+    font-size: var(--we-fs-h2, 12.5px); font-weight: 700; color: var(--we-ink, inherit);
   }
   .we-pet-link__guide-step { display: flex; flex-direction: column; gap: 6px; }
   .we-pet-link__guide-caption {
-    font-size: .8em; font-weight: 600; color: var(--we-ink-dim, rgba(255,255,255,.78));
+    font-size: var(--we-fs-body, 12px); font-weight: 600; color: var(--we-ink-dim, rgba(255,255,255,.78));
   }
   .we-pet-link__guide-shot {
     display: block; width: 100%; max-width: 420px; height: auto;
@@ -202,7 +205,7 @@ const CSS_EXT = `
   .we-pet-link__guide-shot--pending {
     display: flex; align-items: center; justify-content: center;
     min-height: 72px; max-width: 420px;
-    font-size: .76em; color: var(--we-ink-dim, rgba(255,255,255,.5));
+    font-size: var(--we-fs-caption, 11px); color: var(--we-ink-dim, rgba(255,255,255,.5));
     border-style: dashed;
   }  .we-pet-link__guide-pkg {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -210,7 +213,7 @@ const CSS_EXT = `
   }
   .we-pet-link__guide-code {
     padding: 5px 10px; border-radius: 7px;
-    font: 600 .84em/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 600 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
     color: var(--we-accent, #4f8cff);
     background: rgba(79,140,255,.12);
     border: 1px solid rgba(79,140,255,.28);
@@ -218,7 +221,7 @@ const CSS_EXT = `
   }
   .we-pet-link__guide-copy {
     padding: 5px 12px; border-radius: 7px; cursor: pointer;
-    font-size: .78em; font-weight: 600;
+    font-size: var(--we-fs-body, 12px); font-weight: 600;
     color: var(--we-ink, #fff);
     background: transparent;
     border: 1px solid var(--we-border, rgba(255,255,255,.22));
@@ -229,26 +232,26 @@ const CSS_EXT = `
     border-color: var(--we-accent, #4f8cff);
   }
   .we-pet-link__guide-tip {
-    font-size: .76em; line-height: 1.6;
+    font-size: var(--we-fs-caption, 11px); line-height: 1.6;
     color: var(--we-ink-dim, rgba(255,255,255,.66));
   }
   .we-pet-link__guide-link {
-    font-size: .76em; word-break: break-all;
+    font-size: var(--we-fs-caption, 11px); word-break: break-all;
     color: var(--we-accent, #4f8cff); text-decoration: none;
   }
   .we-pet-link__guide-link:hover { text-decoration: underline; }
-  /* 口径说明（2026-11-02）：联动包是"基于上游快照的改编版"，不跟随上游发布节奏。
+  /* 口径说明：联动包是"基于上游快照的改编版"，不跟随上游发布节奏。
      常驻提示只做一行路标（.we-pet-link__note），完整说明放在安装引导面板内（.we-pet-link__guide-note），
      开关行保持与宿主设置行同款单行、不塞常驻小字。 */
   .we-pet-link__note {
-    font-size: .74em; line-height: 1.5;
+    font-size: var(--we-fs-caption, 11px); line-height: 1.5;
     color: var(--we-ink-dim, rgba(255,255,255,.55));
     overflow-wrap: anywhere;
   }
   .we-pet-link__guide-note {
     margin-top: 2px; padding-top: 7px;
     border-top: 1px dashed var(--we-border, rgba(255,255,255,.14));
-    font-size: .76em; line-height: 1.65;
+    font-size: var(--we-fs-caption, 11px); line-height: 1.65;
     color: var(--we-ink-dim, rgba(255,255,255,.66));
     overflow-wrap: anywhere;
   }
@@ -256,31 +259,31 @@ const CSS_EXT = `
   /* 标题行与胶囊开关均直接用宿主款（.we-picker__ctl / .we-picker__ctl-label / .we-picker__switch），
      本文件不再自造同族样式 —— 字号/字重/轨道尺寸只留一处真源，避免"看起来像但不一样"。 */
   .we-pet-link__status {
-    font-size: 0.78em; line-height: 1.55; color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
+    font-size: var(--we-fs-body, 12px); line-height: 1.55; color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
     overflow-wrap: anywhere;
   }
-  .we-pet-link__mode { font-size: 0.75em; line-height: 1.5; color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.8)); overflow-wrap: anywhere; }
+  .we-pet-link__mode { font-size: var(--we-fs-caption, 11px); line-height: 1.5; color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.8)); overflow-wrap: anywhere; }
   .we-pet-link__coexist {
     padding: 6px 8px; border-radius: var(--we-ui-radius, 8px);
     border: 1px dashed var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35));
-    font-size: 0.75em; line-height: 1.5; color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
+    font-size: var(--we-fs-caption, 11px); line-height: 1.5; color: var(--we-ink-2, rgba(128, 128, 128, 0.9));
   }
-  /* 安装引导按钮：直接复用宿主主按钮款式（.we-picker__btn--primary：0.82em / 30px 行高 /
+  /* 安装引导按钮：直接复用宿主主按钮款式（.we-picker__btn--primary：12px / 30px 行高 /
      实心 accent），这里只加"通栏宽度"这一条布局差异。 */
   .we-pet-link__install { width: 100%; box-sizing: border-box; }
   /* 次按钮组：并排（打开操控面板 / 测试一次），窄壳里自动换行；款式同样用 .we-picker__btn。 */
   .we-pet-link__actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .we-pet-link__actions > .we-picker__btn { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
-  .we-pet-link__diag summary { font-size: 0.75em; cursor: pointer; color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.8)); }
+  .we-pet-link__diag summary { font-size: var(--we-fs-caption, 11px); cursor: pointer; color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.8)); }
   .we-pet-link__diag pre {
     margin: 4px 0 0; padding: 6px; border-radius: var(--we-ui-radius, 8px);
     background: var(--dsw-alias-bg-layer-3, rgba(128, 128, 128, 0.12));
-    font-size: 0.68em; line-height: 1.5; overflow: auto; max-height: 180px;
+    font-size: 10.5px; line-height: 1.5; overflow: auto; max-height: 180px;
     color: var(--dsw-alias-label-secondary, inherit);
   }
 
 
-  /* ── 「扩展」页签一号模块：自定义会话头像（装饰层见 src/avatar-layer.js）──
+  /* ── 「扩展」页签一号模块：自定义会话头像（装饰层见 src/extensions/avatar-layer.js）──
      这一层是**宿主会话 DOM 的补丁**：给三类消息行（data-chat-flow-kind = user / steering /
      assistant-step）补一个 .we-avatar，并把行改成**两列 grid** —— 一列头像、一列内容。
      助手行头像在第 1 列（左），用户行在第 2 列（右）⇒「你的消息在右、助手在左」。
@@ -300,7 +303,7 @@ const CSS_EXT = `
      再按 order 排到正文后面：有正文 ⇒ 正文第 1 行、表情组第 2 行；没正文（内容根被
      第三方 display:none）⇒ 表情组自然落在第 1 行、紧跟头像，正是用户要的两种形态。
 
-     ⚠️ 内容那一格必须**穿透槽出口锚点**（issue #154）：宿主把节点渲染包在
+     ⚠️ 内容那一格必须**穿透槽出口锚点**（宿主把节点渲染包在
      div[data-slot="conversation.chat.node"] 里，并给它写死内联 style="display: contents"
      （宿主 renderer 的 ANCHOR_STYLE，注释明说要让 flex/grid 父级"看见槽自己的孩子"）⇒ 这层
      **没有盒子**：它既不是 grid item，也不接受 grid 属性。所以只写 > :not(.we-avatar) 是
@@ -360,8 +363,8 @@ const CSS_EXT = `
   .we-avatar__img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
   .we-avatar__glyph { display: flex; align-items: center; justify-content: center; }
   .we-avatar__glyph svg { width: 62%; height: 62%; }
-  /* 连续同侧消息的后续行（issue #191 问题 2）：头像**只显示在第一条**。
-     ⚠️ 只做 visibility: hidden —— 节点始终留在 DOM 里（摘节点会踩 issue #154 的锚点塌陷）。
+  /* 连续同侧消息的后续行：头像**只显示在第一条**。
+     ⚠️ 只做 visibility: hidden —— 节点始终留在 DOM 里（摘节点会踩锚点塌陷）。
      助手侧的续行另外带 data-we-avatar-cont：该行退化成单列、列间距归零，隐藏的头像
      移出 grid 流（position:absolute），于是既不留 40px 空列、也不撑出 40px 行高，
      正文回到与折叠头同一条左边缘。用户侧不塌列（气泡本来就靠右）。 */
@@ -395,8 +398,8 @@ const CSS_EXT = `
   .we-avatar-preview__img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .we-avatar-preview__glyph { display: flex; align-items: center; justify-content: center; }
   .we-avatar-preview__glyph svg { width: 62%; height: 62%; }
-  .we-avatar-error { font-size: 0.82em; opacity: 0.9; color: #e5534b; }
-  /* 上传裁切弹窗（issue #191 问题 1）：居中模态 + 方形取景框。
+  .we-avatar-error { font-size: var(--we-fs-body, 12px); opacity: 0.9; color: #e5534b; }
+  /* 上传裁切弹窗：居中模态 + 方形取景框。
      取景框 overflow: hidden 是"框外不显示"的唯一手段；框内那张图由 client.js 现算的
      几何定位（left/top 负偏移），**不用 transform** —— transform 会建合成层，
      而这里每拖一下都改值（见 styles-base.js 里"不常驻合成层"那条纪律）。 */
@@ -412,7 +415,7 @@ const CSS_EXT = `
     border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.28));
     max-width: min(92vw, 360px);
   }
-  .we-crop__title { font-size: 0.95em; font-weight: 600; color: var(--we-ink, inherit); }
+  .we-crop__title { font-size: var(--we-fs-title, 15px); font-weight: 600; color: var(--we-ink, inherit); }
   .we-crop__view {
     position: relative; overflow: hidden; flex: 0 0 auto;
     border-radius: 8px; corner-shape: round;
@@ -447,7 +450,7 @@ const CSS_EXT = `
   .we-picker__mascot-custom-art img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
   .we-picker__mascot-empty {
     display: flex; align-items: center; justify-content: center;
-    font-size: 1.2em; line-height: 1; color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.8));
+    font-size: 16px; line-height: 1; color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.8));
   }
 
   /* ── 「扩展」二号模块：点击效果与拖尾效果（画布层见 packages/fx/src/fx-layer.js）──

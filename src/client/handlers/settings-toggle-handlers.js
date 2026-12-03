@@ -1,0 +1,155 @@
+/**
+ * settings-toggle-handlers.js — 设置开关处理器（独立配置 / 场景实时 / 播放 / 系统），从 `src/client.js` 按族搬出，函数体逐字未改。
+ *
+ * 口径：本段含玻璃子项「独立配置」三函数，以及场景实时（开机延迟/帧率/自动画质/软渲染暂停）、播放倍速与限帧、镜像、适配目标、三种暂停与启动暂停、live 诊断开关。
+ *
+ * 契约：
+ *   1) 本文件不 import —— 构建期由 scripts/build-client.mjs 内联在正文之前，与正文同处一个扁平作用域；
+ *      函数体引用的 selection / setSetting / setTransient / emit / weT 等自由名由正文与其它内联模块提供。
+ *   2) 搬移只改了"声明住哪"：正文逐字节来自拆前的 src/client.js 对应区间。
+ *   3) 顶层只有函数声明：不读正文的 const、不挂监听 ⇒ 无 TDZ 风险。
+ */
+// ⚠️ 只有 `glassMode` 一个键：能读自己的值这件事，由"注册表 params ↔ 接线点"（守卫 ④）
+//    与"写了必须被 CSS 读到"（⑬）保证。
+function onToggleChildIndependent(id, on) {
+  const next = Object.assign({}, selection.glassMode);
+  if (on) next[id] = "custom"; else delete next[id];
+  setSetting("glassMode", next);
+  emit();
+}
+/** 某一个子项的「独立配置」是否已开（**只看模式**）。 */
+function childIndependentOn(id) {
+  return !!(selection.glassMode && selection.glassMode[id] === "custom");
+}
+// 子 UI 独立参数：直接写它自己的键（键名由 childGlassKey 生成，与 schema 同源）。
+function onGlassChildParam(id, param, value) { setSetting(childGlassKey(id, param), value); emit(); }
+// 场景 / 网页实时渲染的总开关就是**显式重试入口**：除写设置外还要清空全部失败记忆
+//（含**会话内**的传输类软失败 —— 它不在设置里），并重建层与音频互斥态。
+// 五件事必须一起发生，所以它是一个处理器，而不是渲染器里的五行。
+function onToggleSceneLive(e) {
+  setSetting("sceneLive", e.target.checked);
+  setSetting("sceneLiveFailures", {});
+  prepareLiveTimeouts.clear(); // 准备期 live 超时冷却一并清零
+  clearLiveSessionFailures();  // 会话内的传输类软失败同样要清
+  syncLayers();                // key 的 live 段变化 → 层重建（升级/降级）
+  syncSceneAudio(selection);   // 音频互斥状态随形态切换
+  emit();
+}
+function onLiveBootDelay(secs) { setSetting("liveBootDelay", secs); emit(); }
+function onSceneLiveFps(f) { setSetting("sceneLiveFps", f); syncLayers(); emit(); }
+// 自动画质开关：值进渲染页 URL（autoq=0）⇒ 必须重建层（syncLayers）。
+// ⚠️ #371：switchRow 走 React 委托，onChange 收到的是**合成事件**——这里若写 `v === true`
+// （v 是事件对象）恒为 false ⇒ 开关只能写 false（"能关不能开"）。与 onTitlebarGlass /
+// onPauseOnHidden 等同款，取 e.target.checked。
+function onSceneAutoQuality(e) { setSetting("sceneAutoQuality", e.target.checked === true); syncLayers(); emit(); }
+// 软件渲染兜底：关掉即恢复「软渲染也照跑实时」，下次 sync 会把暂停态解除。
+function onSceneSoftRenderPause(e) { setSetting("sceneSoftRenderPause", e.target.checked === true); syncLayers(); emit(); }
+function onPlaybackRate(rate) { setSetting("playbackRate", rate); emit(); }
+function onFpsCap(cap) {
+  // 用户主动改上限：这一轮抽帧升级允许当场换源（自动触发的那一轮不允许，见 upgradeByUser）。
+  try { noteFpsCapChange(); } catch { /* ignore */ }
+  setSetting("fpsCap", cap);
+  refreshMediaInfo(true);
+  emit();
+}
+function onFlip(e) { setSetting("flip", e.target.checked); emit(); }
+function onAdapterTarget(e) { setSetting("adapterTarget", e.target.value); emit(); }
+function onPauseOnHidden(e) { setSetting("pauseOnHidden", e.target.checked); emit(); }
+function onPauseOnBlur(e) { setSetting("pauseOnBlur", e.target.checked); emit(); }
+function onPauseOnBattery(e) { setSetting("pauseOnBattery", e.target.checked); emit(); }
+function onStartPaused(e) { setSetting("startPaused", e.target.checked); emit(); }
+function onToggleLiveDiag() { toggleLiveDiag(); emit(); }
+
+// ── Prismux 对标：三态主题模式 / 六大主题基底 / Beta 内圆角 / 思考态动图处理器 ──
+function onThemeMode(mode) {
+  const next = (mode === "light" || mode === "dark") ? mode : "glass";
+  // 玻璃子包未跑：玻璃主题不可用，点它不生效（设置里也保持原样），由外观页的提示说明原因。
+  if (next === "glass" && typeof glassComponentAvailable === "function" && !glassComponentAvailable()) return;
+  const wasGlass = selection.themeMode === "glass";
+  // 离开玻璃态：记住这次玻璃里的文字阴影选择，并把浅/深色恢复到进入玻璃前的值。
+  if (wasGlass && next !== "glass" && typeof glassThemeRememberTextShadow === "function") {
+    glassThemeRememberTextShadow(selection.textShadow === true);
+  }
+  setSetting("themeMode", next);
+  // 进入玻璃态：首次默认开文字阴影，之后恢复上次玻璃态里的选择（用户可以随时关，不再强制）。
+  if (!wasGlass && next === "glass" && typeof glassThemeEnterTextShadow === "function") {
+    glassThemeEnterTextShadow();
+  }
+  try { if (typeof flushPersist === "function") flushPersist(); } catch { /* ignore */ }
+  // 玻璃 = 宿主 theme 服务里注册的独立主题 id；浅/深 = 宿主原生偏好。统一走 glassThemeApply，
+  // 不借 theme-follow 的写入通道（那条通道是「随壁纸自动改」的让位记账，混用会把用户切换还回去）。
+  const applied = (typeof glassThemeApply === "function") ? glassThemeApply(next, { explicit: true }) : false;
+  if (!applied && typeof document !== "undefined" && document.body) {
+    document.body.setAttribute("data-we-theme-mode", next);
+  }
+  applyEffects();
+  emit();
+}
+function onGlassThemeBase(baseId) {
+  setSetting("glassThemeBase", String(baseId || "pure"));
+  applyEffects();
+  emit();
+}
+function onGlassInnerCornersBeta(e) {
+  setSetting("glassInnerCornersBeta", e.target.checked === true);
+  applyEffects();
+  emit();
+}
+function onToggleThinkingIndicator(enabled) {
+  setSetting("thinkingIndicatorEnabled", enabled === true);
+  // 关 ⇒ applyEffects 会走到 syncThinkingIndicatorRuntime 的 dispose 分支，立刻撤掉注入节点、还原原生。
+  applyEffects();
+  emit();
+}
+function onThinkingIndicatorMode(mode) {
+  setSetting("thinkingIndicatorMode", mode === "custom" ? "custom" : "default");
+  applyEffects();
+  emit();
+}
+function onThinkingIndicatorSize(px) {
+  const clamped = Math.max(28, Math.min(48, Math.round(Number(px) || 36)));
+  setSetting("thinkingIndicatorSize", clamped);
+  applyEffects();
+  emit();
+}
+function onThinkingIndicatorPixelCrisp(on) {
+  setSetting("thinkingIndicatorPixelCrisp", on === true);
+  applyEffects();
+  emit();
+}
+async function onUploadThinkingGif(file, dims) {
+  const rawType = String((file && file.type) || "").toLowerCase().trim();
+  const fname = String((file && file.name) || "").toLowerCase();
+  const ctype = (rawType === "image/gif" || rawType === "image/png" || rawType === "image/webp")
+    ? rawType
+    : (/\.png$/.test(fname) ? "image/png" : (/\.webp$/.test(fname) ? "image/webp" : "image/gif"));
+  const res = await apiFetch("/wallpaper-engine/thinking-gif", {
+    method: "POST",
+    headers: { "Content-Type": ctype },
+    body: file,
+    parse: "always",
+  });
+  const data = res && res.data ? res.data : {};
+  if (!res || !res.ok || !data.name) {
+    return { ok: false, error: hostFailureReason(res) };
+  }
+  const w = dims && dims.w ? dims.w : 0;
+  const h = dims && dims.h ? dims.h : 0;
+  const dimPart = (w > 0 && h > 0) ? (w + "×" + h + " · ") : "";
+  const meta = dimPart + formatThinkingBytes(Number(data.bytes) || file.size || 0);
+  setSetting("thinkingIndicatorFile", data.name);
+  setSetting("thinkingIndicatorMode", "custom");
+  setSetting("thinkingIndicatorMeta", meta);
+  if (w > 0 && h > 0 && w <= 64 && h <= 64) setSetting("thinkingIndicatorPixelCrisp", true);
+  applyEffects();
+  emit();
+  return { ok: true };
+}
+async function onResetThinkingGif() {
+  try { await apiDelete("/wallpaper-engine/thinking-gif"); } catch { /* ignore */ }
+  setSetting("thinkingIndicatorMode", "default");
+  setSetting("thinkingIndicatorFile", "");
+  setSetting("thinkingIndicatorMeta", "");
+  applyEffects();
+  emit();
+}

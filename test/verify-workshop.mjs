@@ -1,0 +1,762 @@
+#!/usr/bin/env node
+/**
+ * verify-workshop.mjs — 创意工坊族（宿主半边）的离线判据。
+ *
+ * 覆盖三块**纯函数/工厂**，都不触网、不 spawn：
+ *   ① lib/workshop.js：browse URL 拼装（端口自 browse.rs 的测试）、SSR HTML 解析、
+ *      标签组笛卡尔积与截断、类型推断、排序、命中判定、参数归一；
+ *   ② lib/depotdl.js：六平台 asset 名、下载 URL、可执行名、PATH 探测（注入 runCmd 夹具）、
+ *      detect 的探测顺序（注入 pathExists 夹具）；
+ *   ③ lib/download-manager.js：凭据状态（临时数据目录）、任务入队后缺工具直接失败。
+ *
+ * 为什么要有它：这些逻辑是"写错就静默零结果 / 静默不下载"的类别，且都在宿主侧、无法靠浏览器
+ * 手动测；离线判据把协议与参数格式钉住（与参考项目 Rust 侧单测同一批用例）。
+ *
+ * Usage: node test/verify-workshop.mjs
+ */
+import { strict as assert } from 'node:assert';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, symlinkSync, chmodSync, statSync } from 'node:fs';
+import { deflateRawSync } from 'node:zlib';
+import { getCACertificates } from 'node:tls';
+
+import {
+  APP_ID, PAGE_SIZE, MAX_COMBOS, MAX_UNION_PAGE, TYPE_TAG,
+  normalizeParams, resolveGroups, combosOf, buildBrowseUrl, parseBrowseHtml,
+  inferTypeFromTags, sortItems, itemMatches, createWorkshopService, describeFetchError, ensureSystemCA,
+} from '../lib/workshop.js';
+import {
+  DEPOTDL_VERSION, EXPECTED_DOWNLOAD_BYTES, LICENSE, SOURCE,
+  platformAsset, downloadUrl, resolveDownloadUrl, withPrefix, GH_PROXY_PREFIXES, binFileName, installDir, managedBinPath, homeDir,
+  ASSET_SHA256, sha256Hex, assertAssetDigest,
+  whichOnPath, probeVersion, detectDepotDownloader, unzipEntries,
+  installDepotDownloader, detectCached, invalidateDetectCache, toolStatus,
+} from '../lib/depotdl.js';
+import {
+  APP_ID as DM_APP_ID, credentialsPath, readCredentials, writeCredentials,
+  clearCredentials, credentialsStatus, markAuthResult, writeTokenCredentials, createDownloadManager, copyRecursive, extractQrBlock, normalizeQrText,
+  __aclTestSeam,
+} from '../lib/download-manager.js';
+import { WORKSHOP_MAX_BYTES } from '../lib/routes/workshop.js';
+
+let failed = 0;
+const check = (name, fn) => {
+  try { fn(); console.log('  ✓ ' + name); }
+  catch (e) { console.log('  ✗ ' + name + ' — ' + (e && e.message)); failed += 1; }
+};
+
+// 造一个最小 zip（Store/Deflate 两种都够用；读取侧不校验 CRC，这里也不填）。
+function buildZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = Buffer.from(e.name, 'utf8');
+    const comp = deflateRawSync(e.data);
+    const uncomp = e.declaredSize || e.data.length;
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0, 6); lh.writeUInt16LE(8, 8);
+    lh.writeUInt16LE(0, 10); lh.writeUInt16LE(0, 12);
+    lh.writeUInt32LE(0, 14);
+    lh.writeUInt32LE(comp.length, 18);
+    lh.writeUInt32LE(uncomp, 22);
+    lh.writeUInt16LE(name.length, 26); lh.writeUInt16LE(0, 28);
+    locals.push(lh, name, comp);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0);
+    ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0, 8); ch.writeUInt16LE(8, 10);
+    ch.writeUInt16LE(0, 12); ch.writeUInt16LE(0, 14); ch.writeUInt32LE(0, 16);
+    ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(uncomp, 24);
+    ch.writeUInt16LE(name.length, 28); ch.writeUInt16LE(0, 30); ch.writeUInt16LE(0, 32);
+    ch.writeUInt16LE(0, 34); ch.writeUInt16LE(0, 36); ch.writeUInt32LE(0, 38);
+    ch.writeUInt32LE(offset, 42);
+    centrals.push(ch, name);
+    offset += 30 + name.length + comp.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4); eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
+
+console.log('① workshop.js：协议与参数');
+check('默认 URL 复刻 WE（appid/section/browsesort/p，不含标签）', () => {
+  const u = buildBrowseUrl({ sort: 'trend', page: 1 });
+  assert.ok(u.includes('appid=431960'));
+  assert.ok(u.includes('section=readytouseitems'));
+  assert.ok(u.includes('browsesort=trend'));
+  assert.ok(u.includes('p=1'));
+  assert.ok(!u.includes('requiredtags'));
+  assert.ok(!u.includes('actualsort'));
+});
+check('多标签是重复参数，不是逗号拼接', () => {
+  const u = buildBrowseUrl({ requiredTags: ['Scene', 'Anime'] });
+  assert.ok(u.includes('requiredtags[]=Scene') && u.includes('requiredtags[]=Anime'));
+  assert.ok(!u.includes('Scene%2CAnime'));
+});
+check('带空格标签被编码', () => {
+  const u = buildBrowseUrl({ requiredTags: ['1920 x 1080', 'Pixel art'] });
+  assert.ok(u.includes('requiredtags[]=1920%20x%201080'));
+  assert.ok(u.includes('requiredtags[]=Pixel%20art'));
+});
+check('排除标签发出；days 只对 trend 生效', () => {
+  assert.ok(buildBrowseUrl({ excludedTags: ['Mature'] }).includes('excludedtags[]=Mature'));
+  assert.ok(buildBrowseUrl({ sort: 'trend', days: 7 }).includes('days=7'));
+  assert.ok(!buildBrowseUrl({ sort: 'mostrecent', days: 7 }).includes('days='));
+});
+check('参数归一：page clamp、缺省 sort=trend', () => {
+  const p = normalizeParams({ page: 0 });
+  assert.equal(p.page, 1);
+  assert.equal(p.sort, 'trend');
+});
+check('resolveGroups：type 入口自成一组、旧平面 tags 各自成组', () => {
+  const { groups } = resolveGroups(normalizeParams({ type: 'scene', tags: ['Anime'] }));
+  assert.ok(groups.some((g) => g.length === 1 && g[0] === 'Scene'));
+  assert.ok(groups.some((g) => g.length === 1 && g[0] === 'Anime'));
+});
+check('combosOf：组间笛卡尔积 + 超上限截断标志', () => {
+  const { combos } = combosOf([['A', 'B'], ['C', 'D']]);
+  assert.equal(combos.length, 4);
+  const many = combosOf([Array.from({ length: 5 }, (_, i) => 't' + i), Array.from({ length: 5 }, (_, i) => 'u' + i)]);
+  assert.ok(many.truncated);
+  assert.equal(many.combos.length, MAX_COMBOS);
+});
+check('parseBrowseHtml：id/图/标题 + total_count（多层转义）', () => {
+  const html = '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123"><img src="https://x/p.jpg"></a>'
+    + '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123">Hello &amp; World</a> total_count\\":33952';
+  const r = parseBrowseHtml(html);
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].id, '123');
+  assert.equal(r.items[0].title, 'Hello & World');
+  assert.equal(r.total, 33952);
+});
+check('inferTypeFromTags 大小写不敏感', () => {
+  assert.equal(inferTypeFromTags(['GIF', 'Anime']), 'gif');
+  assert.equal(inferTypeFromTags(['Scene']), 'scene');
+  assert.equal(inferTypeFromTags(['X']), 'unknown');
+});
+check('sortItems 按订阅 / 收藏 / 时间降序', () => {
+  const items = [{ id: 'a', subscriptions: 1, favorited: 9, timeCreated: 2 },
+    { id: 'b', subscriptions: 5, favorited: 1, timeCreated: 1 }];
+  assert.equal(sortItems(items, 'totaluniquesubscribers')[0].id, 'b');
+  assert.equal(sortItems(items, 'totalfavorited')[0].id, 'a');
+  assert.equal(sortItems(items, 'timecreated')[0].id, 'a');
+});
+check('itemMatches：组内并集、排除命中任一、type 直接比', () => {
+  const it = { type: 'scene', tags: ['Scene', 'Anime'] };
+  assert.ok(itemMatches(it, { combos: [['Anime']], excluded: [], type: 'scene' }));
+  assert.ok(!itemMatches(it, { combos: [['Anime']], excluded: ['Anime'], type: '' }));
+  assert.ok(!itemMatches(it, { combos: [['Video']], excluded: [], type: '' }));
+  // 空组合恒匹配
+  assert.ok(itemMatches(it, { combos: [[]], excluded: [], type: '' }));
+});
+check('createWorkshopService 暴露 search / detail（纯工厂）', () => {
+  const svc = createWorkshopService({ fetchImpl: async () => ({ ok: false, status: 500 }) });
+  assert.equal(typeof svc.search, 'function');
+  assert.equal(typeof svc.detail, 'function');
+});
+check('常量：APP_ID / PAGE_SIZE / 类型映射', () => {
+  assert.equal(APP_ID, '431960');
+  assert.equal(PAGE_SIZE, 30);
+  assert.equal(TYPE_TAG.scene, 'Scene');
+  assert.ok(MAX_UNION_PAGE >= 1);
+});
+
+console.log('② depotdl.js：平台发现与安装辅助');
+check('平台/架构 → asset 名覆盖上游全部 7 个平台构建、其余返回 null', () => {
+  // 与 SteamRE/DepotDownloader 3.4.0 Release 的资产清单逐条对齐（framework 版不算平台）：
+  //   linux-arm / linux-arm64 / linux-x64 · macos-arm64 / macos-x64 · windows-arm64 / windows-x64
+  assert.equal(platformAsset('linux', 'arm'), 'linux-arm');
+  assert.equal(platformAsset('linux', 'arm64'), 'linux-arm64');
+  assert.equal(platformAsset('linux', 'x64'), 'linux-x64');
+  assert.equal(platformAsset('darwin', 'arm64'), 'macos-arm64');
+  assert.equal(platformAsset('darwin', 'x64'), 'macos-x64');
+  assert.equal(platformAsset('win32', 'arm64'), 'windows-arm64');
+  assert.equal(platformAsset('win32', 'x64'), 'windows-x64');
+  // 上游没有的构建 / 未知平台一律 null（前端据此隐藏安装入口）
+  assert.equal(platformAsset('darwin', 'arm'), null);       // macOS 无 32 位 arm
+  assert.equal(platformAsset('win32', 'arm'), null);        // Windows 无 windows-arm
+  assert.equal(platformAsset('linux', 'ia32'), null);       // 无 32 位 x86
+  assert.equal(platformAsset('win32', 'ia32'), null);
+  assert.equal(platformAsset('freebsd', 'x64'), null);
+  assert.equal(platformAsset('aix', 'ppc64'), null);
+});
+check('下载源：direct 直连 / auto 自动替换可用加速前缀', async () => {
+  // direct：严格直连
+  const d = await resolveDownloadUrl('linux-x64', 'direct', async () => ({ status: 200 }));
+  assert.equal(d.source, 'direct');
+  assert.ok(d.url.startsWith('https://github.com/SteamRE/DepotDownloader/releases/download/'));
+  // auto：直连 500 → 探到某个加速前缀 206 即采用
+  const seen = [];
+  const fake = async (url) => {
+    seen.push(url);
+    if (url.startsWith('https://github.com/')) return { status: 500 };
+    if (url.includes('ghfast.top')) return { status: 206 };
+    return { status: 500 };
+  };
+  const a = await resolveDownloadUrl('linux-x64', 'auto', fake);
+  assert.equal(a.source, 'https://ghfast.top/');
+  assert.ok(a.url.includes('ghfast.top'));
+  // withPrefix 拼接
+  assert.equal(withPrefix('https://ghfast.top/', 'https://github.com/a/b.zip'), 'https://ghfast.top/github.com/a/b.zip');
+  assert.ok(GH_PROXY_PREFIXES.length >= 3);
+});
+check('下载 URL / 可执行名 / 目录', () => {
+  assert.ok(downloadUrl('macos-arm64').includes(`DepotDownloader_${DEPOTDL_VERSION}/DepotDownloader-macos-arm64.zip`));
+  assert.equal(binFileName('win32'), 'DepotDownloader.exe');
+  assert.equal(binFileName('linux'), 'DepotDownloader');
+  assert.ok(installDir().includes('depotdownloader'));
+  assert.ok(managedBinPath('linux').endsWith('DepotDownloader'));
+  assert.ok(homeDir().includes('depotdl-home'));
+});
+check('whichOnPath 命中 / 未命中', () => {
+  assert.equal(whichOnPath('DepotDownloader', 'linux', () => ({ status: 0, stdout: '/usr/bin/DepotDownloader\n' })), '/usr/bin/DepotDownloader');
+  assert.equal(whichOnPath('DepotDownloader', 'linux', () => ({ status: 1, stdout: '' })), null);
+});
+check('detectDepotDownloader 探测顺序（managed 先于 PATH）', () => {
+  const managed = detectDepotDownloader({ platform: 'linux', pathExists: (p) => p.includes('depotdownloader'), runCmd: () => ({ status: 1, stdout: '' }) });
+  assert.ok(managed.installed && managed.source === 'managed');
+  const viaPath = detectDepotDownloader({ platform: 'linux', pathExists: () => false, runCmd: () => ({ status: 0, stdout: '/x\n' }) });
+  assert.ok(viaPath.installed && viaPath.source === 'path');
+  const none = detectDepotDownloader({ platform: 'linux', pathExists: () => false, runCmd: () => ({ status: 1, stdout: '' }) });
+  assert.ok(!none.installed);
+});
+check('unzipEntries 对坏包抛错', () => {
+  assert.throws(() => unzipEntries(Buffer.from('not a zip')));
+});
+check('unzipEntries 能解压超过 64 MiB 的条目（真实 DepotDownloader.exe 约 75 MB）', () => {
+  const payload = Buffer.alloc(70 * 1024 * 1024, 0x41);
+  const entries = unzipEntries(buildZip([{ name: 'DepotDownloader.exe', data: payload }]));
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].name, 'DepotDownloader.exe');
+  assert.equal(entries[0].data.length, payload.length);
+});
+check('unzipEntries 拒绝声明尺寸超过绝对上限的条目（信息里带条目名）', () => {
+  const zip = buildZip([{ name: 'huge.bin', data: Buffer.alloc(1024), declaredSize: 300 * 1024 * 1024 }]);
+  assert.throws(() => unzipEntries(zip), /huge\.bin/);
+});
+check('TLS 中间人 ⇒ 文案点名 NODE_EXTRA_CA_CERTS（不再只回 fetch failed）', () => {
+  const e = new TypeError('fetch failed');
+  e.cause = { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' };
+  const msg = describeFetchError(e);
+  assert.ok(/TLS/.test(msg) && /NODE_EXTRA_CA_CERTS/.test(msg), msg);
+});
+check('无 cause 的失败回落原 message（不吞普通错误）', () => {
+  assert.ok(describeFetchError(new Error('boom')).includes('boom'));
+});
+check('超时（AbortError）文案点名加速器/代理，而不是只回一句英文', () => {
+  const e = new Error('The operation was aborted due to timeout');
+  e.name = 'AbortError';
+  assert.ok(/超时/.test(describeFetchError(e)), describeFetchError(e));
+});
+check('系统 CA 适配器幂等，且把系统根证书并入默认 CA（Watt Toolkit 类加速器）', () => {
+  const before = getCACertificates('default');
+  const first = ensureSystemCA();
+  assert.equal(typeof first, 'boolean');
+  assert.equal(ensureSystemCA(), first);
+  assert.ok(getCACertificates('default').length >= before.length);
+});
+check('常量与状态：许可 GPL-2.0 / 来源 / 体积', () => {
+  assert.equal(LICENSE, 'GPL-2.0');
+  assert.ok(SOURCE.includes('SteamRE/DepotDownloader'));
+  assert.ok(EXPECTED_DOWNLOAD_BYTES > 0);
+  assert.equal(typeof detectCached, 'function');
+  assert.equal(typeof invalidateDetectCache, 'function');
+  assert.equal(typeof toolStatus, 'function');
+  assert.equal(typeof probeVersion, 'function');
+  assert.equal(typeof installDepotDownloader, 'function');
+});
+
+console.log('③ download-manager.js：凭据与任务');
+check('凭据存取/清除（临时数据目录，0600）', () => {
+  process.env.DSH_WE_DATA_DIR = mkdtempSync(join(tmpdir(), 'we-ws-'));
+  clearCredentials();
+  assert.equal(credentialsStatus().configured, false);
+  writeCredentials('user', 'pass');
+  const st = credentialsStatus();
+  assert.ok(st.configured);
+  assert.equal(st.username, 'user');
+  assert.equal(st.password, undefined); // 永不回传密码
+  const round = readCredentials();
+  assert.ok(round && round.username === 'user');
+  // 密码不明文落盘：DPAPI 可用 ⇒ 能解回；不可用（受限环境）⇒ 已 fail-closed 丢弃为空。
+  assert.ok(round.password === 'pass' || round.password === '', '密码状态异常');
+  const raw = JSON.parse(readFileSync(credentialsPath(), 'utf8'));
+  assert.notEqual(raw.password, 'pass', '凭据文件里出现了明文密码');
+  if (raw.passwordEnc) assert.equal(round.password, 'pass', '密文解不回明文');
+  assert.ok(credentialsPath().includes('workshop-credentials.json'));
+  clearCredentials();
+  assert.equal(credentialsStatus().configured, false);
+});
+check('缺工具时入队任务直接失败（tool-missing）', async () => {
+  process.env.DSH_WE_DATA_DIR = mkdtempSync(join(tmpdir(), 'we-ws-'));
+  const dm = createDownloadManager({ detectBin: () => null });
+  const id = dm.enqueue('123', 'Test');
+  await new Promise((r) => { setTimeout(r, 30); });
+  const t = dm.list().find((x) => x.id === id);
+  assert.equal(t.status, 'failed');
+  assert.equal(t.errorCode, 'tool-missing');
+  dm.dispose();
+});
+check('安全：enqueue 拒绝非纯数字 itemId（路径穿越 / 参数注入）', () => {
+  process.env.DSH_WE_DATA_DIR = mkdtempSync(join(tmpdir(), 'we-ws-'));
+  const dm = createDownloadManager({ detectBin: () => null });
+  for (const bad of ['../../etc/cron.d/x', '..', '12a', '-dir', '123/../../x', '', '1; rm -rf /']) {
+    assert.throws(() => dm.enqueue(bad, 'x'), /无效的 itemId/, 'should reject ' + JSON.stringify(bad));
+  }
+  // 合法纯数字 id 可入队（不抛）
+  assert.doesNotThrow(() => dm.enqueue('1234567890', 'ok'));
+  dm.dispose();
+});
+check('常量与辅助：APP_ID / copyRecursive 存在 / WORKSHOP_MAX_BYTES', () => {
+  assert.equal(DM_APP_ID, '431960');
+  assert.equal(typeof copyRecursive, 'function');
+  assert.ok(WORKSHOP_MAX_BYTES > 0);
+});
+
+console.log('④ 供应链与凭据：sha256 钉死、密码不进 argv、Windows ACL');
+check('ASSET_SHA256 覆盖全部七种平台资产，且是 64 位小写 hex', () => {
+  const combos = [['win32', 'x64'], ['win32', 'arm64'], ['linux', 'x64'], ['linux', 'arm'], ['linux', 'arm64'], ['darwin', 'x64'], ['darwin', 'arm64']];
+  const assets = combos.map((c) => platformAsset(c[0], c[1]));
+  assert.equal(assets.filter(Boolean).length, 7);
+  for (const asset of assets) {
+    assert.ok(ASSET_SHA256[asset], '缺 ' + asset);
+    assert.ok(/^[0-9a-f]{64}$/.test(ASSET_SHA256[asset]), asset + ' 哈希形态不对');
+  }
+});
+check('sha256Hex 与标准测试向量一致（abc）', () => {
+  assert.equal(sha256Hex(Buffer.from('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+check('assertAssetDigest：哈希不符拒装、未登记也拒装', () => {
+  assert.throws(() => assertAssetDigest('windows-x64', Buffer.from('not-a-zip')), /校验失败/);
+  assert.throws(() => assertAssetDigest('no-such-asset', Buffer.from('x')), /没有登记/);
+});
+check('密码不进 argv，Windows 凭据文件用 icacls 收紧，且只喂一次密码', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  assert.ok(!dm.includes("'-password'"), '仍把密码放进了命令行');
+  assert.ok(dm.includes('icacls'), 'Windows 凭据文件没有收紧 ACL');
+  assert.ok(dm.includes('_pwSent'), '没有「只喂一次密码」的保护');
+});
+// 回归：PR #437 曾在 persistCredentials 里对**整个插件数据目录**调 lockDownDir()
+// （icacls /inheritance:r /grant:r <user>:F，且没带 (OI)(CI)）。它会清掉 uploads /
+// depotdownloader / cache … 的继承权限，宿主随后自己都读不了 → 库存清空、工具「未安装」。
+// 判据要能抓住"对整个数据目录收紧"这个具体错误，而不只是"函数还在"。
+check('保存凭据不收紧整个数据目录的 ACL（子目录仍可读）', () => {
+  if (process.platform !== 'win32') { console.log('  (跳过：仅 Windows 走 icacls)'); return; }
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cred-acl-'));
+  const prev = process.env.DSH_WE_DATA_DIR;
+  process.env.DSH_WE_DATA_DIR = dir;
+  try {
+    const child = join(dir, 'uploads');
+    mkdirSync(child, { recursive: true });
+    writeFileSync(join(child, 'probe.txt'), 'x');
+    writeCredentials('alice', 'secret', () => {});
+    assert.doesNotThrow(() => readdirSync(child),
+      '保存凭据后 uploads 子目录不可读（ACL 被收紧到了父目录）');
+    assert.ok(existsSync(join(child, 'probe.txt')), '保存凭据把 uploads 子目录内容弄丢了');
+  } finally {
+    if (prev === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+check('lockDownDir 只用于专用私有目录，授权带 (OI)(CI)', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  const from = dm.indexOf('function persistCredentials(');
+  const to = dm.indexOf('function writeCredentials(');
+  assert.ok(from > 0 && to > from, '找不到 persistCredentials（判据不得空转）');
+  // 只认**调用形态**（行首 `lockDownDir(`）：注释里出现这四个字母不算违规。
+  const callsLockDown = (body) => /\n\s*lockDownDir\(/.test(body);
+  assert.ok(!callsLockDown(dm.slice(from, to)),
+    'persistCredentials 仍在收紧整个数据目录的 ACL');
+  // 负对照：同一个判据对 PR #437 的坏形态必须判红（否则这条判据是恒真的）。
+  assert.ok(callsLockDown('function persistCredentials(obj, logFn) {\n  lockDownDir(pluginDataDir(), logFn);\n}'),
+    '负对照：判据抓不住「对数据目录调 lockDownDir」的坏形态');
+  assert.ok(dm.includes('(OI)(CI)F'), 'lockDownDir 的授权没有继承到子项（子目录会失去权限）');
+});
+
+// ── #437 加固：三个「收紧落错对象」的入口都必须有硬拦截 ──────────────────────
+// 事故配方是「目录级 /inheritance:r + 不带 (OI)(CI) + 落在共享根」。前面三条判据只钉住了
+// 「persistCredentials 别对数据目录收紧」；下面把另外三种落错对象的方式也钉死：
+//   ① 链接 / junction 目标（icacls / chmod 默认跟随链接）；
+//   ② 文件级收紧落到目录上（就是 #437 的配方）；
+//   ③ 将来新增的 lockDownDir 调用点（白名单：只允许 homeDir()）。
+check('lockDownDir 调用点白名单：只允许 homeDir()（负对照：数据目录判红）', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  const callsOf = (src) => [...src.matchAll(/\n\s*lockDownDir\(\s*([^,]+),/g)].map((m) => m[1].trim());
+  // 允许 homeDir() 字面量与它的局部别名（const home = homeDir()）——别名本身也要有据可查。
+  const aliasesOf = (src) => new Set([...src.matchAll(/const\s+(\w+)\s*=\s*homeDir\(\);/g)].map((m) => m[1]));
+  const offenders = (src) => {
+    const aliases = aliasesOf(src);
+    return callsOf(src).filter((a) => !/^homeDir\(\)$/.test(a) && !aliases.has(a));
+  };
+  const calls = callsOf(dm);
+  assert.ok(calls.length >= 1, '判据空转：源码里没找到 lockDownDir 调用');
+  assert.ok(aliasesOf(dm).size >= 1, '找不到 homeDir() 的局部绑定（判据不得空转）');
+  assert.deepEqual(offenders(dm), [], '存在非 homeDir() 的 lockDownDir 调用：' + JSON.stringify(calls));
+  // 负对照：PR #437 的坏形态（直接传数据目录）必须被同一条判据判红。
+  assert.deepEqual(offenders('function f() {\n  lockDownDir(pluginDataDir(), log);\n}'), ['pluginDataDir()'],
+    '负对照没有生效');
+  // 负对照 2：把局部别名指向数据目录也必须判红（别名不能成为后门）。
+  assert.deepEqual(offenders('function f() { const home = pluginDataDir();\n  lockDownDir(home, log);\n}'), ['home'],
+    '负对照没有生效：别名被换成数据目录也判不出来');
+  // 负对照：PR #437 的坏形态必须被同一条判据判红。
+  const bad = callsOf('function f() {\n  lockDownDir(pluginDataDir(), log);\n}');
+  assert.deepEqual(bad, ['pluginDataDir()'], '负对照没有生效');
+  assert.deepEqual(bad.filter((a) => !/^homeDir\(\)$/.test(a)), ['pluginDataDir()'], '负对照没有生效');
+});
+
+check('文件级收紧拒绝非普通文件；自愈 /grant 同样只认普通文件（含负对照）', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  const from = dm.indexOf('function hardenCredentialFile(');
+  const to = dm.indexOf('function lockDownDir(');
+  assert.ok(from > 0 && to > from, '找不到 hardenCredentialFile（判据不得空转）');
+  const body = dm.slice(from, to);
+  assert.ok(/isRegularFile\(file\)/.test(body), 'hardenCredentialFile 没有「必须是普通文件」的前置判据');
+  assert.ok(/isRegularFile\(credentialsPath\(\)\)/.test(dm), '自愈 /grant:r 路径没有普通文件判据');
+  assert.ok(/isReparseTarget\(dir\)/.test(dm), 'lockDownDir 没有链接 / junction 拦截');
+  // 负对照：把判据删掉的形态必须判红（正则本身不恒真）。
+  assert.ok(!/isRegularFile\(file\)/.test('function hardenCredentialFile(file, logFn) { const sid = currentSid(); }'),
+    '负对照没有生效：判据在删掉守护的形态上仍然是绿的');
+});
+
+check('链接 / junction 目标不被收紧（真机行为：ACL 与权限位逐字不变）', () => {
+  assert.equal(typeof __aclTestSeam?.lockDownDir, 'function', '没有拿到 ACL 测试出口');
+  const base = mkdtempSync(join(tmpdir(), 'dsh-acl-link-'));
+  const target = join(base, 'target');
+  const link = join(base, 'depotdl-home');
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, 'keep.txt'), 'x');
+  try {
+    try { symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir'); }
+    catch { console.log('  (跳过：本机无法创建 junction / 符号链接)'); return; }
+    if (process.platform !== 'win32') chmodSync(target, 0o755);
+    // ACL 快照：POSIX 读权限位；Windows 读 icacls。拿不到（受限环境 spawn 被拒）按环境跳过，
+    // 但「拒绝日志 + 目标内容还在」始终断言 —— 它们才是拦截本身。
+    const snapshot = () => {
+      if (process.platform !== 'win32') return statSync(target).mode & 0o777;
+      try { return execFileSync('icacls', [target], { encoding: 'utf8' }); } catch { return null; }
+    };
+    const before = snapshot();
+    const logs = [];
+    __aclTestSeam.lockDownDir(link, (m) => logs.push(String(m)));
+    assert.ok(logs.some((m) => /链接|junction/.test(m)), '没有拒绝链接目标（日志里也没有说明）');
+    const after = snapshot();
+    if (before !== null && after !== null) assert.deepEqual(after, before, '链接目标被改动了（ACL / 权限位变了）');
+    else console.log('  (本机拿不到 ACL 快照，跳过逐字比对：拦截日志已断言)');
+    assert.ok(existsSync(join(target, 'keep.txt')), '目标目录内容被动了');
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+check('文件级收紧拒绝目录（真机行为：目录 ACL 不变）', () => {
+  assert.equal(typeof __aclTestSeam?.hardenCredentialFile, 'function', '没有拿到 ACL 测试出口');
+  const base = mkdtempSync(join(tmpdir(), 'dsh-acl-dir-'));
+  const dir = join(base, 'as-credential');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'keep.txt'), 'x');
+  try {
+    const snapshot = () => {
+      if (process.platform !== 'win32') return null;
+      try { return execFileSync('icacls', [dir], { encoding: 'utf8' }); } catch { return null; }
+    };
+    const before = snapshot();
+    const logs = [];
+    __aclTestSeam.hardenCredentialFile(dir, (m) => logs.push(String(m)));
+    if (process.platform === 'win32') {
+      assert.ok(logs.some((m) => /不是普通文件/.test(m)), '没有拒绝目录');
+      const after = snapshot();
+      if (before !== null && after !== null) assert.deepEqual(after, before, '目录 ACL 被改了（这就是 #437 的形态）');
+      else console.log('  (本机拿不到 ACL 快照，跳过逐字比对：拒绝日志已断言)');
+    }
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+check('登录态如实区分「已保存」与「已验证」：保存后未验证、失败带错误、密码不外传', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cred-'));
+  const prev = process.env.DSH_WE_DATA_DIR;
+  const prevLocal = process.env.LOCALAPPDATA;
+  process.env.DSH_WE_DATA_DIR = dir;
+  // token 检测会顺带查真实 %LOCALAPPDATA%\IsolatedStorage；测试要隔离，否则本机
+  // 已有的 Steam 登录会让「刚保存」被判成已验证。
+  process.env.LOCALAPPDATA = join(dir, 'LocalAppData');
+  try {
+    writeCredentials('alice', 'secret', () => {});
+    let s = credentialsStatus();
+    assert.equal(s.configured, true);
+    assert.equal(s.verified, false, '刚保存不该显示已登录');
+    assert.ok(!('password' in s));
+    markAuthResult(true);
+    s = credentialsStatus();
+    assert.equal(s.verified, true);
+    markAuthResult(false, 'Steam 账号或密码不正确');
+    s = credentialsStatus();
+    assert.equal(s.verified, true, '一次失败不清掉上次成功时间');
+    assert.equal(s.lastError, 'Steam 账号或密码不正确');
+    const raw = JSON.parse(readFileSync(join(dir, 'workshop-credentials.json'), 'utf8'));
+    // 密码不落明文：Windows 上存 DPAPI 密文；加密不可用时直接丢弃（fail-closed）。
+    assert.notEqual(raw.password, 'secret', '密码被明文写进了凭据文件');
+    if (raw.passwordEnc) {
+      assert.equal(raw.passwordEnc.enc, 'dpapi');
+      assert.equal(readCredentials().password, 'secret', '密文解不回明文');
+    }
+    assert.ok(raw.verifiedAt > 0);
+    writeTokenCredentials('alice', () => {});
+    s = credentialsStatus();
+    assert.equal(s.token, true, '扫码凭据应标 token');
+    assert.equal(s.password, undefined);
+  } finally {
+    if (prev === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prev;
+    if (prevLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prevLocal;
+  }
+});
+// 扫码登录只存 token、不存密码：不能再提示「下载时会再次要求输入」——那是「密码登录 + DPAPI
+// 不可用 + token 没留下」的场景。判据用**真实状态**（临时数据目录 + 伪造 LOCALAPPDATA 里的
+// account.config），不靠 mock 字段；模型层是纯函数，用 new Function 取出直测。
+check('扫码登录（只存 token）不提示「下载会再次要求输入」', () => {
+  const base = mkdtempSync(join(tmpdir(), 'dsh-cred-token-'));
+  const prevData = process.env.DSH_WE_DATA_DIR;
+  const prevLocal = process.env.LOCALAPPDATA;
+  const modelSrc = readFileSync(new URL('../src/picker/workshop-model.js', import.meta.url), 'utf8');
+  const { needsPasswordHint } = new Function('weT', modelSrc + '\nreturn { needsPasswordHint };')((s) => s);
+  try {
+    // tokenRoots 在两个平台上都包含 home（\<数据目录\>/depotdl-home）；Windows 额外扫
+  // %LOCALAPPDATA%\IsolatedStorage。夹具因此把 account.config 放进 home（两平台都成立），
+  // 并在 Windows 上把 LOCALAPPDATA 指到空目录，避免读到本机真实的 Steam token。
+  if (process.platform === 'win32') process.env.LOCALAPPDATA = join(base, 'local-empty');
+  // ① 有 token 文件：passwordSaved=false 是正常的，下载免密 ⇒ 不提示
+  const dataA = join(base, 'data-a');
+  const homeA = join(dataA, 'depotdl-home');
+  mkdirSync(homeA, { recursive: true });
+  writeFileSync(join(homeA, 'account.config'), '{}');
+  process.env.DSH_WE_DATA_DIR = dataA;
+  writeTokenCredentials('alice', () => {});
+  const a = credentialsStatus();
+  assert.equal(a.passwordSaved, false, '扫码凭据本来就不存密码');
+  assert.equal(a.tokenFile, true, '宿主没把 home 里真实存在的 account.config 报出来');
+  assert.equal(needsPasswordHint(a), false, '有 token 仍会提示「下载时会再次要求输入」');
+
+  // ② 没有 token 文件（换一个数据目录绕开 3s 的 token 存在性缓存）：才该提示
+  process.env.DSH_WE_DATA_DIR = join(base, 'data-b');
+  writeTokenCredentials('alice', () => {});
+  const b = credentialsStatus();
+  assert.equal(b.tokenFile, false, '没有 token 文件却报 true');
+  assert.equal(needsPasswordHint(b), true, '既没密码也没 token，却不提示');
+    // 旧宿主（无 tokenFile 字段）的兼容：按 hasToken 回落，避免刷新后仍显示矛盾提示。
+    assert.equal(needsPasswordHint({ configured: true, passwordSaved: false, hasToken: true }), false,
+      '旧宿主 hasToken=true 仍提示');
+    assert.equal(needsPasswordHint({ configured: true, passwordSaved: false, hasToken: false }), true,
+      '旧宿主 hasToken=false 却不提示');
+  } finally {
+    if (prevData === undefined) delete process.env.DSH_WE_DATA_DIR; else process.env.DSH_WE_DATA_DIR = prevData;
+    if (prevLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prevLocal;
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+check('DD 认证失败/成功都会回写登录态，UI 有「未验证」文案', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  assert.ok(dm.includes('Failed to authenticate'), '没有识别认证失败');
+  assert.ok(dm.includes('markAuthResult(true)'), '成功时没有回写已验证');
+  const view = readFileSync(new URL('../src/picker/workshop-view.js', import.meta.url), 'utf8');
+  assert.ok(view.includes('账号已保存·未验证'));
+  assert.ok(view.includes('上次登录失败'));
+});
+check('等 Steam Guard 时不再按「CDN 卡死」超时', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  assert.ok(dm.includes('GUARD_WAIT_MS'));
+  assert.ok(dm.includes("fail(t, 'guard-timeout'"));
+  assert.ok(dm.includes('t._guardSince'), '没有记录 guard 起始时间');
+});
+check('登录失败分型：密码错 vs 保存登录态失败（不再一律说成密码错）', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  assert.ok(dm.includes('Failed to authenticate with Steam: '), '没抓 DD 的原始认证错误文本');
+  assert.ok(dm.includes('IsolatedStorage'), '没有区分「保存登录态失败」');
+  assert.ok(dm.includes('workshop-dd-debug.log'), '没有留 DD 输出诊断日志');
+  assert.ok(dm.includes('_authError'), '没有把识别结果带进失败文案');
+  assert.ok(dm.includes('AccountLoginDeniedThrottle'), '没有区分 Steam 登录限流');
+  assert.ok(dm.includes('RateLimitExceeded'), '没有区分 RateLimitExceeded');
+  assert.ok(dm.includes('FileNotFound'), '没有区分二维码过期');
+  assert.ok(dm.includes("'-remember-password'"), '登录成功后不会保存 token');
+  assert.ok(dm.includes('code === 0 && !crashed'), '下载失败时也会被当成成功（进度跳到 100）');
+  assert.ok(dm.includes("o.username === 'steam-user'"), '没有忽略旧版写入的占位账号名');
+  assert.ok(dm.includes('function lockDownDir'), '没有收紧数据目录权限');
+  assert.ok(dm.includes('0o700'), '非 Windows 目录没有设 0700');
+  assert.ok(dm.includes('passwordSaved'), '没有暴露「本机是否保存密码」');
+  assert.ok(dm.includes("'secret-tool'"), 'Linux 没有接 Secret Service');
+  assert.ok(dm.includes("'add-generic-password'"), 'macOS 没有接 Keychain');
+  assert.ok(dm.includes('function forgetSecret'), '清除凭据时没有清理 keychain/keyring 条目');
+  assert.ok(dm.includes('DSH_WE_PASSWORD_POLICY'), '没有可配置的密码保存策略');
+  assert.ok(dm.includes("'memory-only'"), '缺少 memory-only 策略');
+  assert.ok(dm.includes('_sessionPassword'), 'memory-only 没有会话内缓存');
+});
+
+check('扫码会话：过期会自愈，刷新不会复用陈旧的 pending 会话', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  assert.ok(dm.includes('DSH_WE_QR_TTL_MS'), '有效期不可调（自检/排障需要）');
+  assert.ok(dm.includes('QR_TTL_MS'), '没有按时间兜底过期');
+  assert.ok(dm.includes('Failed to poll status with result FileNotFound'), '没把 DD 的二维码失效当作过期');
+  assert.ok(dm.includes('RateLimitExceeded'), '扫码限流没有单独文案');
+  assert.ok(/startedAt || 0\) < QR_TTL_MS/.test(dm), 'qrLoginStart 仍会复用陈旧 pending');
+});
+
+check('扫码二维码：取最后一张、保留 quiet zone（否则手机扫不出来）', () => {
+  const quiet = '  '.repeat(30);
+  const rows = (seed) => [quiet, ...Array.from({ length: 12 }, (_, i) => '██' + ((seed + i) % 2 ? '██' : '  ').repeat(19) + '  '), quiet];
+  const q1 = rows(0).join('\n');
+  const q2 = rows(1).join('\n');
+  const buf = 'Use the Steam Mobile App to sign in with this QR code:\n' + q1
+    + '\nThe QR code has changed:\nUse the Steam Mobile App to sign in with this QR code:\n' + q2 + '\n';
+  const got = extractQrBlock(buf);
+  assert.ok(got, '没截到二维码');
+  assert.equal(got.join('\n'), q2, '换码后仍返回旧码');
+  assert.ok(/^ +$/.test(got[0]), '丢了顶部 quiet zone');
+  assert.ok(/^ +$/.test(got[got.length - 1]), '丢了底部 quiet zone');
+});
+check('扫码会话：DD 换码后重新计时，不会按上一张的预算判过期', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  assert.ok(dm.includes('_qrArmExpiry'), '换码后没有重新计时');
+});
+
+check('扫码二维码：GBK 控制台（█ = A1F6）也能还原成方块，不再全是 U+FFFD', () => {
+  const quiet = Buffer.from(' '.repeat(60));
+  const row = Buffer.concat([Buffer.from('  '), Buffer.from('██'.repeat(20)), Buffer.from('  ')]);
+  const gbkRow = Buffer.concat([Buffer.from([0xA8, 0x80, 0xA8, 0x80]), row]); // GBK 的 █
+  const parts = [Buffer.from('Use the Steam Mobile App to sign in with this QR code:\n'), quiet, Buffer.from('\n')];
+  for (let i = 0; i < 12; i++) parts.push(gbkRow, Buffer.from('\n'));
+  parts.push(quiet, Buffer.from('\n'));
+  const raw = Buffer.concat(parts);
+  const decoded = normalizeQrText(raw);
+  assert.ok(decoded.indexOf('█') !== -1, 'GBK 方块没有还原');
+  assert.ok(decoded.indexOf('\uFFFD') === -1, '仍有替换字符');
+  const got = extractQrBlock(decoded);
+  assert.ok(got && got.length >= 12, 'GBK 输出的二维码没截到');
+});
+
+check('扫码二维码：OEM 代码页（CP437，█ = 0xDB）也能还原', () => {
+  const dark = Buffer.alloc(40, 0xDB); // 20 个模块 × 2 字节
+  const row = Buffer.concat([Buffer.from('  '), dark, Buffer.from('  '), Buffer.from('\n')]);
+  const raw = Buffer.concat([
+    Buffer.from('Use the Steam Mobile App to sign in with this QR code:\n'),
+    Buffer.from(' '.repeat(40) + '\n'),
+    ...Array.from({ length: 12 }, () => row),
+    Buffer.from(' '.repeat(40) + '\n'),
+  ]);
+  const text = normalizeQrText(raw);
+  assert.ok(text.indexOf('█') !== -1, 'CP437 方块没有还原');
+  const got = extractQrBlock(text);
+  assert.ok(got && got.length >= 12, 'CP437 输出的二维码没截到');
+});
+
+check('扫码兜底：终端窗口扫码链路存在（宿主动作 + 路由 + 面板按钮）', () => {
+  const dm = readFileSync(new URL('../lib/download-manager.js', import.meta.url), 'utf8');
+  assert.ok(dm.includes('function qrConsoleStart()'), '缺少 qrConsoleStart');
+  assert.ok(dm.includes("'-manifest-only'"), '终端扫码没有 -manifest-only');
+  assert.ok(dm.includes('qr-console-runner.cjs'), '终端扫码没有走带日志的引导器');
+  assert.ok(dm.includes('run-qr.cmd'), '没有生成控制台启动脚本（窗口不会弹出）');
+  assert.ok(dm.includes("'/wait'"), '启动脚本没有等 DD 结束（拿不到退出码）');
+  assert.ok(dm.includes('exit-code.txt'), '没有把 DD 退出码写进文件（start 的退出码不可靠）');
+  assert.ok(dm.includes("'exit', ''].join"), '控制台窗口不会自动关闭');
+  assert.ok(dm.includes('readConsoleUsername(readFileSync(logPath))'), '成功后没有提前收工（要等手动关窗）');
+  assert.ok(dm.includes('ELECTRON_RUN_AS_NODE'), '引导器没有以 Node 方式启动');
+  assert.ok(dm.includes('readConsoleUsername'), '没有从 DD 输出里解析账号名');
+  const runner = readFileSync(new URL('../lib/qr-console-runner.cjs', import.meta.url), 'utf8');
+  assert.ok(runner.includes('process.stdout.write'), '引导器没有把字节转发到控制台');
+  assert.ok(runner.includes('fs.writeSync(log'), '引导器没有写日志');
+  assert.ok(dm.includes('state._exit !== 0'), '退出码非 0 没有报错');
+  assert.ok(dm.includes('function tokenRoots(home)'), '没有把真实 IsolatedStorage 计入 token 检测');
+  assert.ok(dm.includes('qrLoginStart, qrLoginStatus, qrLoginCancel, qrConsoleStart'), 'qrConsoleStart 未导出');
+  const routes = readFileSync(new URL('../lib/routes/workshop.js', import.meta.url), 'utf8');
+  assert.ok(routes.includes("/login/qr/console"), '缺少 /login/qr/console 路由');
+  const view = readFileSync(new URL('../src/picker/workshop-view.js', import.meta.url), 'utf8');
+  assert.ok(view.includes('onQrConsole'), '面板没有接 onQrConsole');
+  const h = readFileSync(new URL('../src/client/handlers/workshop-handlers.js', import.meta.url), 'utf8');
+  assert.ok(h.includes('function onWorkshopQrConsole'), '缺少 onWorkshopQrConsole 处理器');
+});
+
+// 异步那一项单独收尾（check 是同步的，async fn 会返回 Promise ⇒ 手动跑一遍）
+(async () => {
+  try {
+    process.env.DSH_WE_DATA_DIR = mkdtempSync(join(tmpdir(), 'we-ws-'));
+    const dm = createDownloadManager({ detectBin: () => null });
+    const id = dm.enqueue('999', 'Async');
+    await new Promise((r) => { setTimeout(r, 40); });
+    const t = dm.list().find((x) => x.id === id);
+    assert.equal(t.status, 'failed');
+    dm.dispose();
+    console.log('  ✓ 异步：缺工具入队任务失败（tool-missing）');
+  } catch (e) {
+    console.log('  ✗ 异步任务失败判据 — ' + (e && e.message)); failed += 1;
+  }
+  try {
+    // 详情接口失败（例如经加速器时超时）⇒ 搜索降级返回浏览页条目，而不是整次失败。
+    const html = '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123"><img src="https://x/p.jpg"></a>'
+      + '<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=123">Hello &amp; World</a> total_count\\":33952';
+    let calls = 0;
+    const svc = createWorkshopService({
+      ttlMs: 1,
+      fetchImpl: async (url) => {
+        calls += 1;
+        if (String(url).includes('GetPublishedFileDetails')) {
+          const err = new Error('The operation was aborted due to timeout');
+          err.name = 'AbortError';
+          throw err;
+        }
+        return { ok: true, status: 200, text: async () => html };
+      },
+    });
+    const out = await svc.search({ sort: 'trend', page: 1 });
+    assert.equal(out.items.length, 1);
+    assert.equal(out.items[0].id, '123');
+    assert.equal(out.degraded, true);
+    assert.ok(calls >= 3, '浏览 1 次 + 详情重试 2 次，实际 ' + calls);
+    console.log('  ✓ 异步：详情接口失败时降级返回浏览页条目（degraded=true，不整次失败）');
+  } catch (e) {
+    console.log('  ✗ 详情降级判据 — ' + (e && e.message)); failed += 1;
+  }
+  console.log(failed ? `\nWORKSHOP CHECKS FAILED — ${failed} failed` : '\nALL WORKSHOP CHECKS PASSED');
+  process.exit(failed ? 1 : 0);
+})();
+
+// ── ④ 浏览器半边源码面（src/picker/workshop-*.js）：静态结构自检 ──────────────
+// 这三个文件只在构建期内联进 lib/client.js（无 import/export，无法直接 import），
+// 因此这里读源码断言关键结构，既补齐 guard-map 覆盖，也防止渲染器/模型被悄悄掏空。
+import { readFileSync as _rf } from 'node:fs';
+import { fileURLToPath as _f2p } from 'node:url';
+import { dirname as _dn, join as _jn } from 'node:path';
+const _root = _jn(_dn(_f2p(import.meta.url)), '..');
+const _read = (rel) => _rf(_jn(_root, rel), 'utf8');
+
+check('src/picker/workshop-model.js：纯模型函数齐全、无 import', () => {
+  const s = _read('src/picker/workshop-model.js');
+  for (const fn of ['workshopParseTags', 'workshopGroupsFromSelection', 'workshopSerializeTags',
+    'workshopBuildQuery', 'workshopTypeLabel', 'workshopDedupeMerge']) {
+    assert.ok(s.includes('function ' + fn), 'missing ' + fn);
+  }
+  assert.ok(!/^\s*import\s/m.test(s), '模型层不得 import');
+});
+check('src/picker/workshop-tags.js：标签目录 / 排序 / 展示名函数齐全', () => {
+  const s = _read('src/picker/workshop-tags.js');
+  assert.ok(s.includes('const WORKSHOP_TAG_GROUPS = ['));
+  assert.ok(s.includes('function workshopTagLabel(name, isZh)'));
+  assert.ok(s.includes('function workshopGroupLabel(key, isZh)'));
+  assert.ok(s.includes('const WORKSHOP_SORTS = ['));
+  assert.ok(s.includes('const WORKSHOP_TREND_DAYS = ['));
+  assert.ok(!/^\s*import\s/m.test(s), '标签目录不得 import');
+});
+check('src/picker/workshop-view.js：渲染器只读 ctx、无 import、无裸 selection 写', () => {
+  const s = _read('src/picker/workshop-view.js');
+  assert.ok(s.includes('function renderPickerWorkshopBody(ctx)'));
+  assert.ok(s.includes('function renderWorkshopAccountBar(ctx)'));
+  assert.ok(s.includes('function renderWorkshopResults(ctx, zh)'));
+  assert.ok(!/^\s*import\s/m.test(s), '渲染器不得 import');
+  // 接缝：渲染器不写 selection（不能出现 `selection.xxx =`）
+  assert.ok(!/\bselection\.[A-Za-z0-9_]+\s*=/.test(s), '渲染器不得直写 selection');
+  assert.ok(!/\bemit\s*\(/.test(s), '渲染器不得调用 emit');
+});

@@ -193,7 +193,7 @@ desktop update: Host did not complete graceful task teardown
 
 **为什么**：桌面端更新要先让宿主进程干净退出。插件在宿主进程里起了几样常驻资源（媒体源 HTTP 服务及其 keep-alive 连接、转码用的子进程），只要还有一样没放掉，宿主就等不满那 10 秒优雅退出窗口，安装器判「没能安全停止任务」并放弃本次更新。
 
-**插件侧可归因的部分已修**（#289：媒体源 HTTP 服务与连接都 `unref()`，不再阻止进程退出）；剩下的在宿主 `DesktopHost.stop()` 的退出流程里，本仓改不了。
+**插件侧可归因的部分已处理**：媒体源 HTTP 服务与连接都 `unref()`，不再阻止进程退出；剩下的在宿主 `DesktopHost.stop()` 的退出流程里，本仓改不了。
 
 **绕过（实测有效）**：更新前先禁用插件，更新完再启用。
 
@@ -203,9 +203,54 @@ desktop update: Host did not complete graceful task teardown
 
 **判据**：报错里同时出现 `graceful deadline exceeded true`，且禁用插件后同一个更新一次成功 —— 两条都中就是这条，不是网络或签名问题。
 
-**相关**：#241（插件侧残留已修，剩余在宿主退出流程）。
+**相关**：插件侧残留已处理，剩余在宿主退出流程。
 
 ---
+
+## 创意工坊下载：加速器、证书与供应链
+
+用 Watt Toolkit 之类的「Steam 加速」时，流量会被本地 MITM 代理接管：它的根证书只装在 Windows 证书库，而 Node 默认只信内置 CA，于是出网报 `fetch failed`（真实原因藏在外层 error 的 `cause.code` 里）。插件在真正出网前会**主动加载系统根证书**（`tls.setDefaultCACertificates('system')`），正常情况下无需任何配置。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `DSH_WE_SYSTEM_CA=0` | 关掉系统证书加载（判断「是不是证书适配导致的」时用） |
+| `DSH_WE_NET_TIMEOUT_MS` | 出网单请求超时（默认浏览页 30s、详情 60s = 2×） |
+| `DSH_DEPOTDL_PATH` | 直接用本机已有的 DepotDownloader，跳过下载安装 |
+
+**「获取工坊详情失败：请求超时」，或列表能出但没有订阅数/标签**：详情接口（`api.steampowered.com` 的 POST）在加速器下偶发被挂住。插件会重试一次，仍失败就**降级**返回浏览页里的 id/标题/预览图（结果带 `degraded: true`），不让整次搜索失败。重试仍不通时可临时关掉加速器再搜。
+
+**安装 DepotDownloader 报「安装包校验失败」**：插件按 `lib/depotdl.js` 里登记的 sha256 校验 zip。对不上说明上游重传了同一版本资产（或下载链路被替换）——**不要绕过**：先核对 [上游 release](https://github.com/SteamRE/DepotDownloader/releases) 的资产，再更新那张表。
+
+**凭据**：Steam 账号密码存在 `<插件数据目录>/workshop-credentials.json`；POSIX 走 0600，Windows 额外用 `icacls` 去掉继承、只授权当前用户。密码**不进子进程命令行**（DD 从 stdin 读），也不回传前端。
+
+**登录提示分型**：`Steam 账号或密码不正确`（InvalidPassword）/ `Steam 暂时拒绝了登录（限流）`（AccountLoginDeniedThrottle、RateLimitExceeded，等 30–60 分钟或改用扫码）/ `二维码已过期（FileNotFound）` / `登录后无法保存登录态（.NET IsolatedStorage）`，各不相同。失败时 DD 原始输出尾部会落到 `<插件数据目录>/workshop-dd-debug.log`（上限 200KB 自动轮转）便于排查。
+
+---
+
+## 壁纸库存突然清空 / 下载工具显示「未安装」（Windows 数据目录权限）
+
+**症状**：插件列表里一张 `up-*`（已下载 / 自定义上传）都没有，创意工坊的下载工具显示未安装、
+上传报错；但 `%USERPROFILE%\.dsh-wallpaper-engine\uploads` 里文件还在，`config.json` 与设置完好。
+
+**原因（PR #437 引入的未发版回归，已修）**：保存 Steam 凭据时曾对**整个数据目录**执行
+`icacls <数据目录> /inheritance:r /grant:r <用户>:F`。根目录被改成只有当前用户、授权又没带
+`(OI)(CI)` ⇒ `uploads` / `depotdownloader` / `cache` / `thumbs` … 子目录全部丢掉继承来的访问权，
+宿主读自己的目录得到 `EPERM`（库存扫描与工具探测都把这类失败当成"没有"）。**文件本身没丢。**
+
+**恢复**（只改文件夹权限，不动文件内容；管理员 PowerShell）：
+
+```powershell
+$root = "$env:USERPROFILE\.dsh-wallpaper-engine"
+takeown /F "$root" /A
+icacls "$root" /grant "$env:USERNAME:(OI)(CI)F" /C
+Get-ChildItem -LiteralPath $root -Directory | ForEach-Object {
+  takeown /F $_.FullName /A
+  icacls $_.FullName /grant "$env:USERNAME:(OI)(CI)F" /C
+}
+```
+
+改完刷新面板（或重启 DSH）即可看到已下载壁纸与下载工具回来。**升级到含本修复的版本并重启 DSH 之前，
+不要再保存 Steam 凭据**，否则同一处会再收紧一次。
 
 ## 已知行为边界（**不是 bug**，但很容易被当成 bug 报）
 
@@ -217,7 +262,7 @@ desktop update: Host did not complete graceful task teardown
 切层内容闸门只在"新层**真的有画面**"或"这一级判失败"时放行。若媒体请求**挂住**（既不成功也不失败），
 新层就一直待显影，屏上是旧壁纸 —— 用户看到的形态是"点了没反应 + 设置里显示的与屏上不是同一张"。
 
-**现状**：视频档已有**有界**兜底 —— 每 `VIDEO_POSTER_BUDGET_MS` 复查一次（见 `src/video-layer.js`），
+**现状**：视频档已有**有界**兜底 —— 每 `VIDEO_POSTER_BUDGET_MS` 复查一次（见 `src/wallpaper/video-layer.js`），
 只有屏上真有东西才放行；到 `VIDEO_STALL_GIVE_UP_MS` 仍无画面就**继续留旧壁纸**，并在诊断档案里记一条
 `video-stall` warn。**"超时后放行到主题色 / 底色"这条被明确否决** —— 那正是"纯色帧"那个 bug 的形态
 （闸门在 `readyState = 0` 时被预算放行 ⇒ 用户盯着整块底色一两秒）。
@@ -235,10 +280,25 @@ desktop update: Host did not complete graceful task teardown
 
 **现状（未做）**：仍可能短暂白 / 空；`iframe` 自己的 `load` / `error` 跨域也会触发（`prepareWebProbe` 已在用），把这两个信号接进闸门信号表的方案登记在 [`wip/UNIMPLEMENTED.md`](./wip/UNIMPLEMENTED.md)。
 
+### 控制台里两条「看起来像故障」的 404
+
+排查时先对一眼，别把它们当根因：
+
+- **`…/wallpaper-engine/live-frame/<token>`** —— 网页壁纸的**首帧缓存**只在这张壁纸 live 渲染起来、
+  客户端回填之后才存在。在那之前这条请求必然落空，poster 会自动回落到作者预览图（功能正常，
+  只是浏览器把 ≥400 记成控制台红字）。该路由现为 **204 空响应**：不产生红字，`<img>` 仍触发
+  `onerror` 回落，行为一个字没变（见 [#426](https://github.com/elysia395/dsh-wallpaper-engine/issues/426)）。
+- **`…/wallpaper-engine/scene-files/<token>/scene.json`** —— 引擎对「`project.json` 声明 `scene.json`、
+  盘上只有 `scene.pkg`」的那批壁纸做的**松散工程探测**；取不到就回退 pkg，这是它们能挂的前提，
+  不是缺文件。
+
+`test/tools/diagnose-web-blank.mjs` 已把这两条列进**预期噪音白名单**（输出成「[预期噪音] N 条」），
+白屏排查时不会再淹掉真错误。
+
 ### 玻璃态下，第三方浮层还是半透明：没有稳定锚点的那一类
 
 「第三方弹窗不透明底 → 给第三方插件的弹窗补实底」（`floaterSolidBase`，默认开）按**稳定锚点**认浮层。
-下面这几类本身不带锚点，玻璃态下会呈现「半透明且没有霜」（图样见 #315：底色 α ≈ 0.65、
+下面这几类本身不带锚点，玻璃态下会呈现「半透明且没有霜」（底色 α ≈ 0.65、
 `backdrop-filter: none`），背后内容直接透上来：
 
 - `body` 直系的框架层容器（第三方插件自绘的覆盖层 / 抽屉 / 自定义菜单）；

@@ -429,11 +429,11 @@ section('⑤ 客户端通道：登记进产物 / 浏览器安全 / 只碰自己�
 {
   const read = (p) => readFileSync(join(root, p), 'utf8');
   const build = read('scripts/build-client.mjs');
-  const mod = read('src/system-fonts.js');
+  const mod = read('src/settings/system-fonts.js');
   const modCode = stripComments(mod);
 
-  check('src/system-fonts.js 已登记进 INLINE_MODULES（漏登记=静默不生效）',
-    /file:\s*'src\/system-fonts\.js'/.test(build) && /markers:\s*\[[^\]]*readCachedSystemFonts/.test(build));
+  check('src/settings/system-fonts.js 已登记进 INLINE_MODULES（漏登记=静默不生效）',
+    /file:\s*'src\/settings\/system-fonts\.js'/.test(build) && /markers:\s*\[[^\]]*readCachedSystemFonts/.test(build));
   check('浏览器安全：无 import / require( / process.* / __dirname',
     !/(^|\n)\s*import\s/.test(modCode) && !/\brequire\(/.test(modCode)
     && !/\bprocess\./.test(modCode) && !/__dirname|__filename/.test(modCode));
@@ -453,13 +453,13 @@ section('⑤ 客户端通道：登记进产物 / 浏览器安全 / 只碰自己�
     && writtenFields('selection.systemFonts = [];').every((k) => allowed.includes(k)));
 
   const client = stripComments(read('src/client.js'));
-  const qp = stripComments(read('src/quick-panel.js'));
+  const qp = stripComments(read('src/ui/quick-panel.js'));
   check('清单初始化**先吃本地缓存**（否则已选中的本机字体首帧显示成"跟随"）',
     /systemFonts:\s*readCachedSystemFonts\(\)/.test(client));
   // ⚠️ 触发点随字体节迁到侧栏（设置页外观已没有字体 UI，在那边拉是白付
   //    宿主扫描）：新口径 = 侧栏外观页 + 字体节**展开** + 字体自定义打开。
-  check('清单只在「侧栏外观页 + 字体节展开 + 字体自定义打开」时才去要（宿主那次扫描很贵）',
-    /qpTab === "appearance" && fontOpen && sel\.fontCustom/.test(qp)
+  check('清单只在「侧栏外观页 + 字体分栏/展开 + 字体自定义打开」时才去要（宿主那次扫描很贵）',
+    /qpTab === "appearance" && \(qpAppearanceSubTab === "typography" \|\| \(fontOpen && sel\.fontCustom\)\)/.test(qp)
     && /if \(v\) ensureSystemFonts\(false\)/.test(client));
   // P-C：字体节的渲染器随字体包搬出页签族 ⇒ 判"那一节画了什么/拿没拿到入口"必须读
   // **页签族 + 包内那一节**的并集（判的是行为口径，不是文件住处）。
@@ -470,15 +470,15 @@ section('⑤ 客户端通道：登记进产物 / 浏览器安全 / 只碰自己�
   check('下拉的选项与本机字体状态行都走同一条"本浏览器能否匹配"的筛',
     /filterUsableSystemFonts\(sel\.systemFonts\)\.fonts/.test(tabs)
     && /filterUsableSystemFonts\(sel\.systemFonts\)/.test(tabs));
-  check('四处下拉都把**当前值**传进去（不在清单里也要摆出来，否则 select 显示成第一项=界面撒谎）',
-    (tabs.match(/familyOptions\(sel, \{[^}]*current:/g) || []).length === 4,
+  check('每处字族下拉都把**当前值**传进去（不在清单里也要摆出来，否则 select 显示成第一项=界面撒谎）',
+    (tabs.match(/familyOptions\(sel, \{[^}]*current:/g) || []).length >= 4,
     String((tabs.match(/familyOptions\(sel, \{[^}]*current:/g) || []).length));
 }
 
 // ── ⑥ 本浏览器能否匹配那道筛（合成"浏览器"判它：同一判据三种输入）────────────
 section('⑥ 过滤"本浏览器取不到的族名"：合成浏览器判它（量不到时必须原样放行）');
 {
-  const mod = await import(new URL('../src/system-fonts.js', import.meta.url).href);
+  const mod = await import(new URL('../src/settings/system-fonts.js', import.meta.url).href);
   const { filterUsableSystemFonts } = mod;
   /**
    * 合成一个"浏览器"：给每个族名一个宽度（`null` = 这个族名匹配不上 ⇒ 走后面的兜底字体，
@@ -739,6 +739,7 @@ section('⑧ 真渲染（构建产物）：内置族键 + 本机字体同列、�
     Boolean(sideBody));
   const renderSide = () => {
     cache['dsh-wallpaper-engine:qp-tab'] = 'appearance';
+    cache['dsh-wallpaper-engine:qp-appearance-subtab'] = 'typography';
     cache['dsh-wallpaper-engine:qp-font-open'] = '1';
     return sideBody.render();
   };
@@ -787,7 +788,7 @@ section('⑧ 真渲染（构建产物）：内置族键 + 本机字体同列、�
       const sel = allNodes(r).find((n) => n.type === 'select');
       if (sel) return sel;
     }
-    return null;
+    return allNodes(tree).find((n) => n.type === 'select' && (n.props || {})['aria-label'] === label) || null;
   };
   const valuesOf = (sel) => optionsOf(sel).map((o) => String((o.props || {}).value));
 

@@ -101,6 +101,10 @@ const ZERO_COVERAGE_WHY = {
   // ── 官方安装引导（#305 重写）：只读探测，无守卫直读 ──
   [M('packages', 'pet-link', 'lib', 'pet-install', 'state-probe.js')]: '官方安装引导的只读探测：只探测 dsh-pet-dshwe 的安装位点与 state 响应形态，被 packages/pet-link/lib/index.js 经 DI（deps.probePetInstall）注入而非常规 import，本工具只认字面量路径 ⇒ 按口径算零覆盖；行为面由 test/verify-pet-install.mjs 与 test/verify-pet-optional-probe.mjs 覆盖',
   [M('lib', 'routes', 'rope-art.js')]: '立绘静态只读路由族（启动性能外置资产）：注册/撤销与路由表对账由 verify-route-index（真跑 apply 逐条比对）与 verify-inject-contracts（DEPS 冻结表）覆盖，发布面（assets/rope 随 npm 包）由 verify-package-files 的 files 覆盖判据兜住，构建期声明↔文件对账由 scripts/build-client.mjs 的 checkRopeArtDeclarations 把关；本工具只认字面量路径 ⇒ 按口径算零覆盖',
+  // ── PR #455 新增模块（2026-12-02）：零覆盖登记（行为面由下列判据间接兜住）──
+  [M('lib', 'routes', 'thinking-gif.js')]: '思考态动图路由族（PR #455 新增）：路由注册/撤销与索引一致由 verify-route-index 真跑 apply 重算对账，注入契约由 verify-inject-contracts 的 DEPS 冻结表核对，上传上限与原子落盘由该文件自身的白名单 + bodyReader 保证；行为面暂无独立守卫（待补），本工具只认字面量路径 ⇒ 按口径算零覆盖',
+  [M('src', 'ui', 'celestial-capsule.js')]: '三态天体胶囊客户端 UI（PR #455 新增）：经 scripts/build-client.mjs 内联进主产物，行为由 verify-client 在 vm 里真求值主产物覆盖（隔产物列），本工具的文件定位器未识别这条读取 ⇒ 按口径算零覆盖',
+  [M('src', 'ui', 'shell-cutout.js')]: '内圆角挖孔运行时（PR #455 Beta）：经 scripts/build-client.mjs 内联进主产物，行为由 verify-client 在 vm 里真求值主产物覆盖（隔产物列），本工具的文件定位器未识别这条读取 ⇒ 按口径算零覆盖',
 };
 
 /**
@@ -139,6 +143,7 @@ const NO_MODULE_TARGET_WHY = {
   // `verify-glass-runtime-browser.mjs` import（后者才是链上的守卫，也是真读源文件的那个），
   // 自己既不被单独 spawn、也不直接读源文件 —— 目标全在宿主传入的 `bundle`/`runtime` 里。
   'verify-pet-sidebar-glass-browser-case.mjs': '是 `verify-glass-runtime-browser.mjs` 的**用例模块**（导出函数被 import，由宿主守卫传入已构建的 bundle 与 runtime），自身不 spawn、不读源文件',
+  'verify-dark-window-browser-case.mjs': '是 `verify-glass-runtime-browser.mjs` 的**用例模块**（#431 空窗态：只吃宿主传入的 css 与 CDP 会话，不 spawn、不读源文件）',
 };
 
 const map = buildMap(ROOT);
@@ -238,19 +243,19 @@ console.log('\n⑥ 派生判据本身有牙（正负对照调同一条 targetsOf
   //    一次就是这里的自检字符串）。拼出来的字符串在**运行时**照样是那条路径。
   const P = (...p) => p.join('/');
   const mods = moduleSurface(ROOT);
-  const pm = P('src', 'picker-model.js');
+  const pm = P('src', 'picker', 'picker-model.js');
   check('字面量路径被认出', targetsOf(`const p = '${pm}';`, mods).includes(pm));
   check('join 目录拼接被认出（含嵌套）',
     targetsOf(`readFileSync(join(root, 'src', 'font', 'apply.js'), 'utf8');`, mods).includes(P('src/font/apply.js'))
-    && targetsOf(`readFileSync(join(root, 'src', 'quick-panel.js'), 'utf8');`, mods).includes(P('src/quick-panel.js')));
+    && targetsOf(`readFileSync(join(root, 'src', 'ui', 'quick-panel.js'), 'utf8');`, mods).includes(P('src/ui/quick-panel.js')));
   check('唯一 basename 被认出',
-    targetsOf(`readFileSync(join(root,'src','nav-icon.js'),'utf8')`, mods).includes(P('src/nav-icon.js')));
+    targetsOf(`readFileSync(join(root,'src','nav-icon.js'),'utf8')`, mods).includes(P('src/ui/nav-icon.js')));
   check('negative control: **注释里**提到模块不算"管它"（判据先剥注释）',
     targetsOf(`// 见 ${pm} 的说明\nconst a = 1;`, mods).length === 0);
   check('negative control: 不存在的文件不会被认成目标',
     targetsOf(`const p = '${P('src', 'no-such-module.js')}';`, mods).length === 0);
   check('negative control: 更长的路径不算（子串匹配会把它误判成"引用了那个模块"）',
-    !targetsOf(`const p = '${P('assets', 'src', 'picker-model.js')}';`, mods).includes(pm));
+    !targetsOf(`const p = '${P('assets', 'src', 'picker', 'picker-model.js')}';`, mods).includes(pm));
 }
 
 // ═══ ⑥b 前缀族读法（`scopeFiles` / `scopeText`）══════════════════════════════════

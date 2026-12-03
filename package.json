@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-wallpaper-engine",
-  "version": "1.4.3",
+  "version": "1.5.1",
   "description": "Wallpaper Engine backgrounds for the DSH web GUI: render your local Wallpaper Engine wallpapers behind the chat — Scene and Web in real time through the bundled WebWallGL engine, Video played directly — with iOS-style liquid glass, adjustable blur/scrim/border/opacity, custom typography and caret, and a liquid-glass makeover of the whole settings window. Prerequisite: DeepSeek Harness 0.2 kernel (including 0.2.0-rc.1/rc.2) and Node.js >=22.12.0. No version restriction on dsh-better-sidebar.",
   "type": "module",
   "engines": {
@@ -88,6 +88,10 @@
     "lib/upload-dir.js",
     "lib/wallpaper-scan.js",
     "lib/steam-discovery.js",
+    "lib/workshop.js",
+    "lib/depotdl.js",
+    "lib/download-manager.js",
+    "lib/qr-console-runner.cjs",
     "lib/webwallgl/",
     "lib/we-assets.js",
     "lib/shim-seed.js",
@@ -97,6 +101,7 @@
     "lib/types/client.d.ts",
     "cordis.patch.yml",
     "assets/rope/",
+    "assets/thinking/",
     "assets/readme/hero-light.png",
     "assets/readme/hero-dark.png",
     "assets/readme/key-lang-zh-light.png",
@@ -200,7 +205,7 @@
     }
   },
   "dependencies": {
-    "webwallgl": "^3.0.0",
+    "webwallgl": "^3.1.1",
     "x11": "^4.3.1"
   },
   "overrides": {

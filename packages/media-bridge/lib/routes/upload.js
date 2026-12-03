@@ -46,17 +46,46 @@
  *   · `armBodyIdleTimeout` 60s 无数据 ⇒ 408（客户端连上不发数据不得永久占住 socket）。
  *   · `/remove` 只删 uploads 目录内、`up-…` 形状的 id：`resolveUploadFile` 复检规范化后的前缀
  *     ⇒ 路径穿越不可能（id 由宿主生成，不接受调用方给的路径）。
+ *   · **目录形态（`up-dir-<单段目录名>`）由这条路由真删**（工坊下载 / 手工拷入的 WE 工程）：
+ *     目录必须是 uploads 的**直接子项**、不是符号链接、且含 `project.json`（与
+ *     `enumerateUploadsP` 的登记条件一致）—— 三者缺一即 400。WE 库里的壁纸从不经过这条
+ *     路由：客户端先按 inventory 的 `own` 分流，宿主这里再兜一层 id 形态。
  *   · `/upload-dir` 只接受**绝对路径**（`normalizeUserDir`），且该路径必须能解析成目录
  *     （缺失则 mkdir；存在但不是目录 ⇒ 400），否则拒绝而不是留下一个坏配置。
  *   · 注册返回值必须推进 `c.disposers`，否则卸载 / HMR 后路由仍挂着已释放的处理器。
  */
 
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { createWriteStream, existsSync, lstatSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { isAbsolute, join, normalize, relative } from 'node:path';
+// 图片魔数的**唯一真源**在本包 url-source.js（下载路径已在用它）；这里复用同一份，
+// 避免「/upload 只信 Content-Type、下载路径却嗅魔数」的两套标准。
+import { sniffImage } from '../url-source.js';
 // 收 body 的**唯一缓冲实现**（累加 + 字节计闸 + 一次解码）经调用点显式给的 `http` 面拿
 //（`http.bodyReader`，本文件不再 import 主包）。流式落盘那两处是本模块的结构性豁免，
 // 见 `lib/http-body.js` 文件头与下面的"流式落盘"不变量。
+
+/**
+ * 首块字节的魔数校验：声明的扩展名必须与真实文件头一致。
+ *
+ * 为什么：`/upload` 此前只按请求头 `Content-Type` 映射后缀，伪造 `Content-Type: image/png`
+ * 就能把任意二进制（含 HTML / PE）落进 uploads/，再经 `/media/<token>` 原样发出去。
+ * 只嗅**首块**（不缓存整个文件）：15 字节足够区分 JPG/PNG/WebP/MP4。
+ * @param {Buffer} head 首块字节（≥12）
+ * @param {string} ext `UPLOAD_EXT` 映射出的扩展名
+ * @returns {boolean}
+ */
+function matchesUploadMagic(head, ext) {
+  if (!head || head.length < 12) return false;
+  if (ext === 'mp4') {
+    // ISO-BMFF：第 4–7 字节是 box 类型。只认常见首 box ⇒「HTML/PE 改名 .mp4」过不了。
+    const box = head.toString('ascii', 4, 8);
+    return box === 'ftyp' || box === 'moov' || box === 'mdat' || box === 'free' || box === 'skip' || box === 'wide';
+  }
+  const kind = sniffImage(head);
+  if (!kind) return false;
+  return kind.ext === (ext === 'jpeg' ? 'jpg' : ext);
+}
 
 /** 注入契约（P2-7A / ADR-0013 D12）：本族从 `c` 消费的**必需**键 —— 门面/组件行调用点必须逐键给到（判据 test/verify-inject-contracts.mjs 双向对账）。 */
 export const DEPS = ['disposers', 'base', 'tokenFor', 'UPLOAD_EXT', 'UPLOAD_MAX_BYTES', 'CONTROL_JSON_MAX_BYTES', 'ensureUploadDir', 'readUploadMeta', 'metaEntry', 'setUploadMeta', 'removeUploadMeta', 'resolveUploadFile', 'setUploadDir', 'normalizeUserDir', 'armBodyIdleTimeout', 'lingerClose', 'http'];
@@ -102,6 +131,9 @@ export function registerUploadRoutes(webServer, c) {
       let size = 0;
       let failed = false;
       let completed = false; // 请求已成功应答 (临时文件已 rename 或本就该保留)
+      // 首块魔数缓冲：够 12 字节就判一次，判过即不再累积（不缓存整个文件）。
+      let headBuf = Buffer.alloc(0);
+      let magicChecked = false;
       let tmpCleaned = false; // 防重复清理
       const cleanupTmp = () => {
         if (tmpCleaned) return;
@@ -137,6 +169,16 @@ export function registerUploadRoutes(webServer, c) {
           fail(413, { error: '文件过大（上限 512MB）' });
           return;
         }
+        if (!magicChecked) {
+          headBuf = headBuf.length ? Buffer.concat([headBuf, c]) : c;
+          if (headBuf.length >= 12) {
+            magicChecked = true;
+            if (!matchesUploadMagic(headBuf, ext)) {
+              fail(415, { error: '文件内容与声明格式不符（声明 ' + ext + '）' });
+              return;
+            }
+          }
+        }
         hash.update(c);
         // 背压：写流缓冲满时暂停读取，drain 后恢复。
         if (!ws.write(c)) req.pause();
@@ -144,6 +186,11 @@ export function registerUploadRoutes(webServer, c) {
       ws.on('drain', () => { if (!failed) req.resume(); });
       req.on('end', () => {
         if (failed) return;
+        // 不足 12 字节 ⇒ 不可能是合法媒体文件（连魔数都凑不齐）。
+        if (!magicChecked) {
+          fail(415, { error: '文件内容过短，不是有效媒体文件' });
+          return;
+        }
         // 请求体已完整收到: 从此处起临时文件由下面的 ws.end 回调负责发布
         // (rename 或清理), req 'close' 不得再销毁写流 (否则回调不会执行)。
         completed = true;
@@ -254,6 +301,43 @@ export function registerUploadRoutes(webServer, c) {
         const body = reader.text();
         let id = null;
         try { id = JSON.parse(body || '{}').id; } catch { /* ignore */ }
+        // ── 目录形态（工坊下载 / 手工拷入的 WE 工程）：真删 ──────────────────────
+        // 只接受 `up-dir-<单段目录名>`，且目录必须同时满足：uploads 的直接子项、非符号链接、
+        // 含 project.json。三条与 enumerateUploadsP 的登记条件同源 —— 能被列出来的才允许被删。
+        // WE 库的条目根本不走这条分支（客户端按 own 分流；这里再兜一层 id 形态）。
+        const dirMatch = typeof id === 'string' ? /^up-dir-([^\\/]+)$/.exec(id) : null;
+        if (dirMatch) {
+          const name = dirMatch[1];
+          const root = normalize(ensureUploadDir());
+          const target = normalize(join(root, name));
+          const rel = relative(root, target);
+          const directChild = Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel)
+            && rel.indexOf('/') < 0 && rel.indexOf('\\') < 0;
+          let st = null;
+          try { st = lstatSync(target); } catch { /* 不存在 = 下面统一 400 */ }
+          if (name === '.' || name === '..' || !directChild
+            || !st || !st.isDirectory() || st.isSymbolicLink()
+            || !existsSync(join(target, 'project.json'))) {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: 'invalid upload id' }));
+            return;
+          }
+          let removedDir = false;
+          try { rmSync(target, { recursive: true, force: true }); removedDir = true; } catch { /* 占用等：下面如实回 500 */ }
+          // 删失败（Windows 上正被转码 / 预览句柄占用是最现实的形态）不许回 200：客户端会把
+          // 200 当成功、重拉库存后条目还在，用户看到的是「点了没反应」。
+          if (!removedDir) {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: '目录被占用或权限不足，稍后重试' }));
+            return;
+          }
+          await removeUploadMeta(id);
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ removed: true }));
+          return;
+        }
         const dir = ensureUploadDir();
         const abs = resolveUploadFile(dir, id);
         if (!abs) {

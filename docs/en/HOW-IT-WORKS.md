@@ -163,7 +163,7 @@ background rescan, plus a "Rescan" button; **nothing is scanned at startup**.
 
 ⚠️ **A name the system lists is not necessarily a name the browser can match** (system-reserved faces,
 alternate spellings). The panel probes each name in this browser, skips the dead ones and **says how many
-were skipped**. Invariants live in `packages/fonts/lib/routes/system-fonts.js` and `src/system-fonts.js`
+were skipped**. Invariants live in `packages/fonts/lib/routes/system-fonts.js` and `src/settings/system-fonts.js`
 file headers; the decision and its costs are in [ADR-0009](../adr/0009-system-fonts-from-the-os.md).
 ### Captured-frame geometry & the empty-frame gate
 
@@ -231,7 +231,7 @@ Thresholds and implementation are in `src/theme-follow.js` (`THEME_FOLLOW_LIGHT_
 
 Wallpaper and glass remain independent. Turning wallpaper off does not disable glass. The skin-centre marker `html[data-dsh-skin]` still makes the plugin yield as a whole and restore after the skin leaves.
 
-While a wallpaper is active, the two page-let-through tokens (`--dsw-alias-bg-base`, `--dsw-specific-sidebar-fill`) are declared with author `!important` (`src/styles/base.js`, the `body[data-we-wallpaper]` and dark-theme blocks). This is a **cross-plugin contract**, not defensive coding: DSH's theme API lets a plugin (DS Bot's Bot mode, for example) colour the host through `ctx.theme.overrideTokens`, and the host writes the composed tokens as **inline styles** on `<body>`; a normal author declaration always loses to an inline one, so the wallpaper layer stays hidden behind the opaque page base ([#282](https://github.com/elysia395/dsh-wallpaper-engine/issues/282), the same "another plugin covers the wallpaper" class as [#279](https://github.com/elysia395/dsh-wallpaper-engine/issues/279)). The `!important` only applies inside the wallpaper gate; with no wallpaper this plugin declares nothing and the host's inline values apply unchanged — a one-way takeover that reads and writes no other plugin's state. A third-party panel that needs its own backing should paint its own surface background or use `data-we-surface-preserve` instead of rewriting these two page-background tokens.
+While a wallpaper is active, the two page-let-through tokens (`--dsw-alias-bg-base`, `--dsw-specific-sidebar-fill`) are declared with author `!important` (`src/styles/base.js`, the `body[data-we-wallpaper]` and dark-theme blocks). This is a **cross-plugin contract**, not defensive coding: DSH's theme API lets a plugin (DS Bot's Bot mode, for example) colour the host through `ctx.theme.overrideTokens`, and the host writes the composed tokens as **inline styles** on `<body>`; a normal author declaration always loses to an inline one, so the wallpaper layer stays hidden behind the opaque page base (the "another plugin covers the wallpaper" class). The `!important` only applies inside the wallpaper gate; with no wallpaper this plugin declares nothing and the host's inline values apply unchanged — a one-way takeover that reads and writes no other plugin's state. A third-party panel that needs its own backing should paint its own surface background or use `data-we-surface-preserve` instead of rewriting these two page-background tokens.
 
 The **page-level background-layer token mapping** (`--dsw-alias-bg-layer-1/2/3`, `--dsw-alias-button-elevated-fill`, `--dsw-alias-bg-overlay`, …) applies on `body[data-we-glass-page]` to the **whole page**: the host's own sidebar buttons, right-panel tab strip and settings-window cards all read that family, so scoping it to the chat flow alone makes those surfaces fall back to the host's solid fills. Every mapping still carries the readability floor (`--we-readability-floor`), so it is not unbounded transparency. Frost and backing plates for the settings window, sidebars and declared surfaces are still claimed per surface by the shared ownership runtime; unknown third-party panels keep their own background declarations, button semantics, syntax colours and terminal ANSI colours.
 
@@ -300,6 +300,16 @@ Since `packages/glass` ([ADR-0016](../adr/0016-glass-subpackage.md)), glass is a
 ### Client-side errors also leave a trace (`client-error`)
 
 A failure that only happens in someone's browser leaves nothing behind on the host — so the client installs two listeners (`error` / `unhandledrejection`) and writes the exception's message and the **first three lines of its stack** into the same diagnostics channel (`[we-live …] client-error · …`, level `error`, unregistered with the fiber). The tag is `client-error`: when diagnosing, run `Select-String 'client-error' diag/http.jsonl` first — with the stack you can go straight to the line.
+
+### Workshop: from search to a wallpaper on disk
+
+The Workshop is the library's second entry point: the host proxies Steam, downloads are handed to DepotDownloader, and the client only renders and queues.
+
+- **Search** (`lib/workshop.js`): after Steam's 2025 redesign the browse page is SSR HTML only, so it scrapes id / title / preview image and the embedded total by anchors, then batches `GetPublishedFileDetails` for tags, type and subscriber counts (≤30 ids per call). Tag semantics are **OR inside a group, AND across groups**; since Steam only supports strict AND, intra-group unions are split into several queries and merged. A detail timeout is retried once; if it still fails, the result degrades to browse-page fields with `degraded: true` rather than failing the search.
+- **Network**: before going online the plugin loads the system root certificates (`tls.setDefaultCACertificates('system')`), so local MITM proxies such as Steam accelerators no longer produce `fetch failed`; `DSH_WE_SYSTEM_CA=0` turns that off for comparison.
+- **Download tool** (`lib/depotdl.js`): detects a local DepotDownloader first (`DSH_DEPOTDL_PATH` can point at one), installs only when missing, verifies the package against a registered sha256 per release, and remembers the channel used (direct / mainland mirror) for a later "repair tool".
+- **Tasks** (`lib/download-manager.js`): download / cancel / retry / remove all go through one task table, and progress is polled per task; once on disk the entry carries `own: true`, and deletion only accepts those (directory name, location and `project.json` all checked) — WE-library wallpapers get no request at all.
+- **Credentials**: Steam sign-in runs through DepotDownloader's QR session; the password stays in the host data directory (0600 on POSIX / ACL on Windows) and never enters a child-process command line or the front end.
 
 ### Tests
 

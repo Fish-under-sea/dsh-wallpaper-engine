@@ -96,7 +96,7 @@ const WE_I18N_EN_EXT = {
   "缓动平滑": "Easing smoothness",
   "0 = 立刻跟手，越大越柔和（跟得越慢、停下后还会飘一小段才归位）": "0 = follows the cursor instantly; higher values are softer (it trails behind and keeps drifting a little after the cursor stops)",
 
-  // ── src/ext-perf.js · 「扩展」页签四号模块（性能监控，#263 重做版）──
+  // ── src/extensions/ext-perf.js · 「扩展」页签四号模块（性能监控，#263 重做版）──
   //    四项读数的标签里，`平均帧时间` / `本进程 CPU` 与属性面板旧版共用，登记在
   //    i18n-copy-panel.js 那一段；`视频` / `实时渲染` 也是既有词条。这里只登记新键。
   "性能监控": "Performance monitor",
@@ -114,7 +114,7 @@ const WE_I18N_EN_EXT = {
   "显示悬浮窗": "Show floating window",
   "关闭悬浮窗": "Close floating window",
 
-  // ── src/ext-avatar.js · 「扩展」页签**第一个**模块（自定义会话头像）──
+  // ── src/extensions/ext-avatar.js · 「扩展」页签**第一个**模块（自定义会话头像）──
   //    范围/默认值不在这里写死：真源是 lib/settings-schema.js 的五个 `avatar*` 键。
   //    与别的模块共用的键（清除那种）**不重复登记** —— 上面已经有的直接复用。
   "自定义会话头像": "Custom session avatars",
@@ -134,6 +134,31 @@ const WE_I18N_EN_EXT = {
   "条": "rows",
   "每过这么多条可见的思考 / 工具调用 / 回复，就在下一条助手消息前再显示一次头像。1 = 每条都显示，越大越稀。": "Every this many visible thinking / tool-call / reply rows, show the avatar again before the next assistant message. 1 = every message, larger = sparser.",
   "100% = 正圆（默认），50% = 大圆角方块，0% = 直角方形": "100% = a full circle (default), 50% = a rounded square, 0% = sharp corners",
+
+  // ── src/extensions/ext-assistant-bubble.js · 「扩展」页签「助手回复气泡」模块（#456）──
+  "助手回复气泡": "Assistant reply bubble",
+  "给助手回复垫一层可调气泡，壁纸上的正文更好读（默认关）": "Put a tunable bubble behind assistant replies so the text stays readable over a wallpaper (off by default)",
+  "壁纸垫底时，DSH 的助手回复是纯正文、没有卡片底，亮色壁纸下读起来吃力。打开后助手回复会收成一条随内容变宽的气泡（带边框与阴影），只在有壁纸时生效；关闭即逐字节恢复原样。默认关。": "With a wallpaper behind it, DSH's assistant reply is plain body text with no card background, which is hard to read over a bright wallpaper. Once on, each assistant reply shrinks into a bubble that grows with its content (with border and shadow), and only applies while a wallpaper is showing. Turning it off restores the original rendering byte for byte. Off by default.",
+  "气泡宽度随内容收缩，不会撑满整列；关闭开关即恢复原样。": "The bubble shrinks to fit its content instead of filling the column; turning the switch off restores the original rendering.",
+  "背景雾化": "Background blur",
+  "气泡背后的背景模糊强度。0 = 只垫底色、不模糊（默认，合成开销最低）；长会话滚动卡顿时保持 0。": "How much the background behind the bubble is blurred. 0 = background colour only, no blur (default, lowest compositing cost); keep it at 0 if long conversations stutter.",
+  "自定义背景色": "Custom background colour",
+  "气泡背景色": "Bubble background colour",
+  "气泡背景的底色（与不透明度叠加）；默认白。": "The bubble's base colour (combined with opacity); white by default.",
+  "气泡不透明度": "Bubble opacity",
+  "气泡底色的不透明度：越大越遮壁纸、正文越清楚；默认 58%。": "Opacity of the bubble fill: higher hides more of the wallpaper and makes the text clearer; 58% by default.",
+  "气泡圆角": "Bubble corner radius",
+  "四角统一圆角；左下角由下一项单独控制（默认 18px，像一条聊天气泡）。": "Uniform corner radius; the bottom-left corner is controlled separately below (18px by default, like a chat bubble).",
+  "左下角圆角": "Bottom-left corner",
+  "气泡左下角的圆角（聊天尾巴）。设成与「圆角」相同 = 四角全圆；默认 7px。": "The bubble's bottom-left corner (the chat tail). Set it equal to the corner radius for a fully rounded bubble; 7px by default.",
+  "内边距（上下）": "Padding (top/bottom)",
+  "气泡内文字与上下边的距离；默认 14px。": "Distance between the text and the bubble's top/bottom edges; 14px by default.",
+  "内边距（左右）": "Padding (left/right)",
+  "气泡内文字与左右边的距离；默认 18px。": "Distance between the text and the bubble's left/right edges; 18px by default.",
+  "气泡最大宽度": "Bubble max width",
+  "0 = 跟随内容列（默认，约 680px − 32px）；大于 0 时固定为这个宽度，窄于内容列时仍取 min(100%, 该值)。": "0 = follow the content column (default, about 680px − 32px); above 0 the bubble is capped at that width, still min(100%, value) on narrow panes.",
+  "气泡边框": "Bubble border",
+  "气泡阴影": "Bubble shadow",
 
   "仅支持 JPG / PNG / WebP 图片": "Only JPG / PNG / WebP images are supported",
   "仅支持 JPG / PNG / WebP / SVG / GIF / BMP / AVIF 图片": "Only JPG / PNG / WebP / SVG / GIF / BMP / AVIF images are supported",
@@ -164,6 +189,7 @@ const WE_I18N_EN_EXT = {
   "🧩 oneincase —— 内置 WebWallGL 实时渲染引擎与 media-bridge 媒体中间件的作者：场景 / 网页壁纸的实时渲染，以及 Windows / macOS / Linux 三平台的原生媒体链路，都建立在它们之上": "🧩 oneincase — author of the bundled WebWallGL live-rendering engine and the media-bridge media middleware: live rendering for Scene / Web wallpapers and the native media pipeline on Windows / macOS / Linux are both built on them",
   "🛠️ YV3507 —— 提交量最大的贡献者：从早期场景渲染器起步，到静态帧系列修复、液态玻璃令牌体系、实时帧链路与多轮大型重构，几乎每个里程碑都有他": "🛠️ YV3507 — the most prolific contributor: from the early scene renderer to the static-frame fixes, the liquid-glass token system, the live-frame pipeline and several large refactors — he is in almost every milestone",
   "🎨 yuxilao —— scene-gl 的 Linux 实时渲染管线（WebGL2 官方 shader 驱动）、轮换交接与 GPU 帧回填": "🎨 yuxilao — the Linux live-rendering pipeline of scene-gl (WebGL2 driven by the official shaders), rotation hand-off and GPU frame back-fill",
+  "🐟 Fish-under-sea —— 项目协作者：桌宠联动（pet-link / dsh-pet-dshwe）与一键安装引导、出厂预设与液态玻璃宿主适配，以及侧边栏与设置界面 UI/UX 全面重构": "🐟 Fish-under-sea — project collaborator: desktop pet integration (pet-link / dsh-pet-dshwe) with one-click setup, built-in preset & liquid-glass host adaptation, and the full sidebar & settings UI/UX redesign",
   "🍎 Jerry —— 在三平台原生支持落地之前，macOS 侧的适配与贡献路径由他维护": "🍎 Jerry — before native support landed on all three platforms, he maintained the macOS port and the macOS contribution path",
   "🌟 还有 SiriLee、libiwolve、0-007pro、jujubaoj646-star、xiahou001、wilianyichen、hecoococ、ShamSky88、Rekk0、Y1X1n 等贡献者，以及所有通过 issue 反馈与 PR 参与改进的朋友 —— 谢谢你们！": "🌟 And SiriLee, libiwolve, 0-007pro, jujubaoj646-star, xiahou001, wilianyichen, hecoococ, ShamSky88, Rekk0, Y1X1n and many more, plus everyone who filed an issue or sent a PR — thank you!",
   "也谢谢上游 Wallpaper Engine 生态与 DSH 官方插件的作者们 —— 站在你们的肩膀上。🙇": "Thanks as well to the Wallpaper Engine ecosystem and the authors of the official DSH plugins — we are standing on your shoulders. 🙇",
@@ -185,7 +211,7 @@ const WE_I18N_EN_EXT = {
   "想要新功能、遇到问题，或者想看看接下来要做什么，都欢迎来仓库提 Issue / PR —— 一起把它做得更好 🧰": "Want a new feature, hit a problem, or curious what is next? File an Issue / PR in the repo — let's make it better together. 🧰",
   "💬 加入交流群": "💬 Join the community",
   "卡住了、想吐槽、或者想第一时间拿到新版本，都欢迎来群里找我们 👋": "Stuck, want to vent, or want new versions the moment they land? Come find us in the groups. 👋",
-  "🐧 QQ 群 · DSHWE | LLM 讨论群": "🐧 QQ group · DSHWE | LLM discussion",
+  "🐧 QQ 群 · DSHWE | LLM 赛博算命群": "🐧 QQ group · DSHWE | LLM fortune-telling",
   "🎵 抖音群 · dsh 交流群": "🎵 Douyin group · dsh community",
   "QQ 群二维码": "QQ group QR code",
   "抖音群二维码": "Douyin group QR code",
@@ -196,19 +222,19 @@ const WE_I18N_EN_EXT = {
   // 本区段是**纯公告文案词条**：CI 的 `notice` 快通道只在这一段内放行"只改字符串内容"
   // 的提交（判据见 test/tools/ci-routing.mjs 的 judgeNoticeEdit：区块外逐字节一致 +
   // 区块内代码骨架一致）。增删键 = 改结构 ⇒ 骨架变 ⇒ 回落全量验证链。
-  "🎉 更新：图片幻灯片壁纸 · 桌宠联动重写 · 玻璃更稳": "🎉 Update: picture & slideshow wallpapers · pet-link rewrite · steadier glass",
-  "关掉也能再看": "You can always read it again",
-  "：本公告点「知道了」后不再自动弹出，想回顾就到「设置 → 壁纸引擎 → 关于」点「重新查看本版更新公告」。": ": after you dismiss this notice it won't pop up again — to read it later, open Settings → Wallpaper Engine → About and click “Show this version's update notice again”.",
-  "图片 / 幻灯片壁纸": "Picture / slideshow wallpapers",
-  "：WE preset 型图片项目直接可用；多图项目自动成图集，播放页新增「图片轮播」节奏下拉（跟随壁纸 / 5 秒–5 分钟）。": ": WE preset picture projects now work as-is; multi-image projects become slideshows, with a new “Picture slideshow” pacing dropdown on the Playback tab (follow the project, 5 s – 5 min).",
-  "玻璃更稳": "Steadier glass",
-  "：首启与行开关不再闪黑或残留坏滤镜；第三方弹窗在玻璃下不再半透明透字。": ": no more first-boot flicker or broken-filter leftovers around the glass row toggle; third-party dialogs no longer turn translucent and bleed through under glass.",
-  "桌宠联动重写": "Pet-link rewrite",
-  "：接入官方安装引导，设置页开关点按立即生效，重开页面不再回弹。": ": rebuilt around the official installer onboarding — panel switches apply instantly and no longer snap back when you reopen settings.",
-  "头像排版修复": "Avatar layout fixed",
-  "：消息行改两列布局，第三方表情包不再抢占行首、不再冒出「两张头像并排」；表情收进横排容器排在正文之后。": ": message rows now use a two-column layout — third-party sticker plugins no longer steal the row start (no more “two avatars side by side”), and stickers collect into an inline strip after the body text.",
+  "🎉 更新：创意工坊下载 · 壁纸可删 · 玻璃可调折射与追光": "🎉 Update: Workshop downloads · deletable wallpapers · adjustable refraction & pointer light",
+  "创意工坊下载": "Workshop downloads",
+  "：壁纸库多了「创意工坊」入口，搜索、按类型 / 分级 / 风格筛选，看中哪张一键下载到本地，和 WE 本地壁纸共用一个库；首次扫码登录 Steam，之后下载免密。": ": the wallpaper library now has a Steam Workshop entry — search, filter by type / rating / genre, and download any wallpaper straight into your local library (shared with WE wallpapers); sign in to Steam by QR once, later downloads skip the prompt.",
+  "下载的可以删": "Delete your own downloads",
+  "：工坊下载的、手工拷进来的、自己上传的壁纸都能删，两次确认后真删；WE 库里的只读，点删除会提示去 Wallpaper Engine 里处理。": ": wallpapers downloaded from the Workshop, copied in by hand, or uploaded by you can be deleted after two confirmations; WE-library wallpapers stay read-only and just point you to Wallpaper Engine.",
+  "玻璃可调": "Glass, adjustable",
+  "：新增圆角折射 + 鼠标追光（实验性，默认关）和镜面高光强度滑杆；开屏期间不再接管玻璃，输入框也能单独回原生底色。": ": rounded refraction + pointer light (experimental, off by default) and a specular-highlight strength slider; glass no longer takes over during the boot animation, and the composer can go back to its native background on its own.",
+  "部署与手机端": "Sub-path & mobile",
+  "：DSH 挂在反向代理子路径下时插件不再全 404；手机等远程客户端打开 web 壁纸不再整块黑。": ": no more 404s when DSH sits behind a reverse-proxy sub-path, and web wallpapers no longer go black on phones and other remote clients.",
+  "更省资源": "Lighter on resources",
+  "：软件渲染下视频壁纸降到每秒 15 次绘制，Scene 暂停时不再每秒拉频谱；渲染引擎升到 webwallgl 3.1.1，修掉 Scene 右侧泛白。": ": video wallpapers under software rendering drop to 15 draws per second, Scene wallpapers stop pulling the audio spectrum every second while paused, and webwallgl 3.1.1 fixes the white wash on the right side of Scene wallpapers.",
   "另修一批": "Also fixed",
-  "：设置面板分段控件与色板行不再被长说明挤扁，中文字体名正常显示；库存加载失败不再误关自动轮播；大清单恢复压缩提速；UI 受压自动降帧防冻结；非默认玻璃配色不再遮挡壁纸。": ": segmented controls and swatch rows in settings no longer get squeezed by long hints, and Chinese font names render correctly; a failed library load no longer kills auto-rotation; the large inventory payload is compressed again; the scene renderer sheds frames under UI pressure to avoid freezes; non-default glass colors no longer cover the wallpaper.",
+  "：深色 + 软件渲染的白板、左栏偶发不透明、悬停卡色带、头像层重复布局、壁纸库被清空、star 数陈旧，都已修好。": ": white panels under dark theme + software rendering, the left sidebar going opaque, color bands on hover cards, repeated layout queries in the avatar layer, a cleared library on a failed fetch, and a stale star count.",
   "本版已发布到 npm，可直接按包名安装。": "This version is published to npm — install it by package name.",
   // ══ UPDATE NOTICE COPY（end）════════════════════════════════════════════════
   // 配图 caption 与提示行不随公告换血（配图与"知道了"是稳定面），住在区块外。
@@ -217,7 +243,7 @@ const WE_I18N_EN_EXT = {
   //（上面 "⭐ 去 GitHub 点亮 Star"，151 行那份），此处**不得**再登记一份：
   // 同键重复会被 test/verify-i18n.mjs 的「词表内无重复键」判红（同名键在对象字面量里静默去重，
   // 后写的那份会被吃掉）。
-  "升级后建议重启一次 DSH，改动才完整生效；本提示每个新版本只出现一次，点下方按钮关闭后不再弹出。": "Restart DSH once after upgrading so changes fully apply; this notice shows once per version — dismiss it and it won't come back.",
+  "升级后建议重启一次 DSH，改动才完整生效；本提示每个新版本只出现一次，点下方按钮关闭后不再弹出，想回顾可到「设置 → 壁纸引擎 → 关于」重看。": "Restart DSH once after upgrading so changes fully apply; this notice shows once per version — after dismissing it you can read it again in Settings → Wallpaper Engine → About.",
 };
 
 export { WE_I18N_EN_EXT };

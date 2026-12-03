@@ -145,10 +145,15 @@ const VERIFY_STEPS = [
   step('test/verify-readability.mjs'),
   step('test/verify-glass-compositing.mjs'),
   step('test/verify-glass-surfaces.mjs'),
-  // 市场吸顶条裁切（glass-market-sticky.js）：直接改宿主内联样式，坏法都很安静 —— 还原误判（滚
+  step('test/verify-glass-composer-native.mjs'),
+  // 开屏不接管（glassBootHold，#435）：扣留门控、两路放行、放行后重挂、dispose 复位。
+  step('test/verify-glass-boot-hold.mjs'),
+  // 市场吸顶条裁切（src/market-sticky.js，主包「细节」项）：直接改宿主内联样式，坏法都很安静 —— 还原误判（滚
   // 回顶部留缺块，05046eae 修过）、去重失效（每次 sync 重写）、子元素叠 mask、市场没开还常驻
   // 定时器。判据 = 写 → 读回（夹具复刻 Chrome 规范化）→ 还原 + 只裁最外层 + 节拍。
   step('test/verify-market-sticky.mjs'),
+  step('test/verify-glass-optics.mjs'),
+  step('test/verify-glass-optics-browser.mjs'),
   step('test/verify-glass-compat.mjs'),
   step('test/verify-glass-runtime.mjs'),
   step('test/verify-glass-runtime-browser.mjs'),
@@ -186,6 +191,9 @@ const VERIFY_STEPS = [
   step('test/verify-inventory-index.mjs'),
   step('test/verify-mp4-vfs.mjs'),
   step('test/verify-theme-layer.mjs'),
+  // 玻璃 = 宿主 theme 服务的独立主题 id（register / setTheme / theme-change / 卸载）：
+  // 浏览器夹具里服务缺席，只覆盖得到兜底分支 ⇒ 用假服务把状态机单独钉死。
+  step('test/verify-glass-theme.mjs'),
   step('test/verify-api-client.mjs'),
   step('test/verify-component-fonts.mjs'),
   step('test/verify-component-face.mjs'),     // ← 还原（旧链位：component-fonts 之后、fontset 之前）
@@ -196,6 +204,7 @@ const VERIFY_STEPS = [
   step('test/verify-system-fonts.mjs'),
   step('test/verify-picker-upload.mjs'),
   step('test/verify-picker-model.mjs'),
+  step('test/verify-workshop.mjs'),
   step('test/verify-picker-props.mjs'),
   step('test/verify-about.mjs'),
   step('test/verify-token-contract.mjs'),
@@ -205,6 +214,9 @@ const VERIFY_STEPS = [
   step('test/verify-child-kill.mjs'),
   step('test/verify-host-diag.mjs'),
   step('test/verify-upload-store.mjs'),
+  // 删除面（真删，但只删插件自己的）：目录形态递归删 + 越界/无主/缺 project.json 的拒绝面，
+  // 以及单文件形态不回归。WE 库的条目根本不进这条路由（客户端按 own 分流）。
+  step('test/verify-upload-remove.mjs'),
   // 图片 URL / Bing 每日一图源（#320）：SSRF 拒绝面、图片嗅探、每日到期、meta source 往返、WebP 枚举。
   step('test/verify-url-source.mjs'),
   // 同上的路由级守卫：add / 去重 / 重定向 / 失败保留旧图 / 并发 409 / 拒绝非图片（真路由 + 本地 mock）。
@@ -339,6 +351,8 @@ const SMOKE_STEPS = [
   step('test/rotation-smoke.mjs'),
   step('test/rotation-live-smoke.mjs'),
   step('test/rotation-prepared-leak-smoke.mjs'),
+  // 轮播组脏 id（#462）：进入草稿 / 落盘 / 删除三条路都要对账，负对照证明判据有牙。
+  step('test/verify-rotation-group-ids.mjs'),
   step('test/live-frame-backfill-smoke.mjs'),
   step('test/live-frame-async-identity-smoke.mjs'),
   step('test/fontset-load-smoke.mjs'),

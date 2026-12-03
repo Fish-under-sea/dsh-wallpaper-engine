@@ -38,7 +38,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Readable, Writable } from 'node:stream';
 import { stripComments } from './tools/js-text.mjs';
-import { scopeText } from './tools/src-scope.mjs';
+import { scopeText, clientText } from './tools/src-scope.mjs';
 import { installWeTShim } from './tools/weT-shim.mjs';
 installWeTShim();
 
@@ -1419,7 +1419,7 @@ section('③e #199：随包层旧 tag ⇒ 422「版本已作废」（不是 404�
 // ── ④ 客户端形态棘轮（文本级）══════════════════════════════════════════════
 section('④ 客户端形态棘轮：新编排链（合并→落盘→reapplyAll→emit）/ 失败滚回 / 无第二持久化');
 {
-  const storeSrc = readFileSync(join(root, 'src', 'preset-store.js'), 'utf8');
+  const storeSrc = readFileSync(join(root, 'src', 'settings', 'preset-store.js'), 'utf8');
   const panelSrc = [readFileSync(join(root, 'packages', 'glass', 'src', 'glass-presets-panel.js'), 'utf8'),
     readFileSync(join(root, 'packages', 'glass', 'src', 'glass-panel.js'), 'utf8')].join('\n');
   const storeCode = stripComments(storeSrc);
@@ -1556,8 +1556,10 @@ section('④ 客户端形态棘轮：新编排链（合并→落盘→reapplyAll
       : [];
     check('玻璃节解构解析出处理器清单（判据不空转）', handlers.length >= 15,
       handlers.length + ' 个');
-    const clientAll = stripComments(readFileSync(join(root, 'src', 'client.js'), 'utf8'));
-    const qpAll = stripComments(readFileSync(join(root, 'src', 'quick-panel.js'), 'utf8'));
+    // 取文口径：客户端正文族（正文 + src/client/*.js）—— 玻璃节 ctx 的组装点随组件体搬进了
+    // src/client/picker-component.js，按单文件读会把"处理器没接上"判成一片红。
+    const clientAll = stripComments(clientText());
+    const qpAll = stripComments(readFileSync(join(root, 'src', 'ui', 'quick-panel.js'), 'utf8'));
     // 侧栏专属处理器（设置页 ctx 里**故意**没有）：设置页那一档不需要它们，硬塞一个死处理器
     // 反而会把"这一档根本不会调它"这件事藏起来。
     //   · `onToggleGlassDetail` —— 「详细玻璃调节」子门（只有侧栏有折叠块）；
@@ -1565,7 +1567,7 @@ section('④ 客户端形态棘轮：新编排链（合并→落盘→reapplyAll
     //     也传了 ⇒ 本豁免对它已无实际作用，保留作兜底）；
     //   · 同批的 `onToggleDetailSection` / `onToggleCornersSection` 是另外两节的整节门，
     //     同样只在侧栏（那两节的渲染器在 panel-tabs.js，不在这段扫描范围里）。
-    const SIDEBAR_ONLY = ['onToggleGlassDetail', 'onToggleGlassUiSection'];
+    const SIDEBAR_ONLY = ['onToggleGlassDetail', 'onToggleGlassUiSection', 'onSelectGlassZone', 'onToggleGlassZonesExpandAll'];
     // 设置页专属处理器（侧栏 ctx 里**故意**没有）—— 与上面同一原理的镜像：
     //   · `onTogglePresetsSection` —— 「主题预设」整节折叠门。该节 `!sidebarSurface`
     //     门控**只在设置页渲染** ⇒ 侧栏档根本不会调它，硬塞进侧栏 ctx 反而是死处理器。
@@ -1588,8 +1590,8 @@ section('④ 客户端形态棘轮：新编排链（合并→落盘→reapplyAll
   // ④ factory-author 真的声明了 dark。
   {
     const clientSrc = stripComments(readFileSync(join(root, 'src', 'client.js'), 'utf8'));
-    const persistenceSrc = stripComments(readFileSync(join(root, 'src', 'persistence.js'), 'utf8'));
-    const presetStoreSrc = stripComments(readFileSync(join(root, 'src', 'preset-store.js'), 'utf8'));
+    const persistenceSrc = stripComments(readFileSync(join(root, 'src', 'settings', 'persistence.js'), 'utf8'));
+    const presetStoreSrc = stripComments(readFileSync(join(root, 'src', 'settings', 'preset-store.js'), 'utf8'));
     const schemaSrc = readFileSync(join(root, 'lib', 'settings-schema.js'), 'utf8');
 
     // ① 弹窗彻底下线：组件、挂载点、localStorage 哨兵都不许留。
@@ -1609,12 +1611,12 @@ section('④ 客户端形态棘轮：新编排链（合并→落盘→reapplyAll
       !firstRunGate(persistenceSrc.replace('if (parsedLocal) pushPersisted();', '')));
 
     // ③ 预设携带深色的唯一出口：宿主 theme 服务，且**只在声明了才写、失败不回滚**。
-    const themeLeg = (s) => /assets\.theme/.test(s) && /themeFollowApplyPreference\(themeSeg\.preference\)/.test(s)
-      && /try \{ themeFollowApplyPreference/.test(s);
-    check('预设的 theme 段经 themeFollowApplyPreference 写宿主服务（失败不回滚已落好的段）',
+    const themeLeg = (s) => /assets\.theme/.test(s) && /glassThemeSetHostPreference\(themeSeg\.preference\)/.test(s)
+      && /try \{ glassThemeSetHostPreference/.test(s);
+    check('预设的 theme 段经 glassThemeSetHostPreference 写宿主服务（失败不回滚已落好的段）',
       themeLeg(presetStoreSrc));
     check('negative control: 把主题腿写成"失败就 return false"（会连设置段一起回滚）会被判出',
-      !themeLeg(presetStoreSrc.replace('try { themeFollowApplyPreference', 'if (!themeFollowApplyPreference')));
+      !themeLeg(presetStoreSrc.replace('try { glassThemeSetHostPreference', 'if (!glassThemeSetHostPreference')));
 
     // ④ 消毒面：只认 dark / light，别的写法整段丢掉（不猜 auto/system）。
     const themeSanitize = (s) => /const PREFERENCE_VALUES = \['dark', 'light'\]/.test(s)
@@ -1988,8 +1990,8 @@ section('④b 行为判据：删除令牌链 + broken 行禁用与可删 + 勾�
 section('④c #199 失败文案：404 不再把宿主英文原句直落上屏，窗口期出路口径在词表里');
 {
   const copyText = scopeText('src/i18n/i18n-copy');
-  const storeCode = stripComments(readFileSync(join(root, 'src', 'preset-store.js'), 'utf8'));
-  // 真跑 `src/preset-store.js` 里的 `glassPresetFailureReason()`：按花括号配平提取具名函数、喂桩执行。
+  const storeCode = stripComments(readFileSync(join(root, 'src', 'settings', 'preset-store.js'), 'utf8'));
+  // 真跑 `src/settings/preset-store.js` 里的 `glassPresetFailureReason()`：按花括号配平提取具名函数、喂桩执行。
   // grep 到 `reason` 三个字符串**不算**证据 —— 把分类改回"一句到底"它照样能匹配到。
   const at = storeCode.indexOf('function glassPresetFailureReason(');
   let fn = '';

@@ -19,7 +19,7 @@
  *   glass.js（applyGlass / toRgbTriple）· glass-surfaces.js（经 glass-extra 间接）
  *   glass-extra.js（syncExtraGlassCss / disposeExtraGlassCss）
  *
- * detectSoftwareRender（#95）随之从主包 src/client.js 迁入：它是玻璃域的探测（软渲染 ⇒
+ * detectSoftwareRender随之从主包 src/client.js 迁入：它是玻璃域的探测（软渲染 ⇒
  * backdrop-filter 被静默忽略），唯一消费者就是下面 sync 里的 data-we-glass-fallback 挂载，
  * 守卫（verify-softrender）按产物提取执行。
  */
@@ -36,33 +36,20 @@
 // 只探测一次并缓存 —— 玻璃层 sync 每次设置变动都会读它。
 // 全程 typeof 守卫 + try/catch：非浏览器 / 验证沙箱里绝不抛出，也绝不改变行为。
 const SOFT_RENDER_RE = /swiftshader|software|llvmpipe|softpipe|microsoft basic render|angle \(software|stack-gl/i;
-let softRenderFallback; // undefined = 未探测 · true = 软件/无 WebGL · false = 硬件
-function detectSoftwareRender() {
-  if (softRenderFallback !== undefined) return softRenderFallback;
-  softRenderFallback = false;
+let glassRendererProbe;
+function probeGlassRenderer() {
+  if (glassRendererProbe) return glassRendererProbe;
+  const result = { software: false, renderer: "" };
+  glassRendererProbe = result;
   try {
-    // 手动覆盖优先于一切探测（缓存最终决定）。
-    if (typeof location !== "undefined" && location && typeof location.search === "string") {
-      let raw = "";
-      if (typeof URLSearchParams === "function") {
-        raw = new URLSearchParams(location.search).get("we-glassfallback") || "";
-      } else {
-        const m = /[?&]we-glassfallback=([^&]*)/.exec(location.search);
-        raw = m ? decodeURIComponent(m[1]) : "";
-      }
-      const flag = String(raw).toLowerCase();
-      if (flag === "on" || flag === "1") return (softRenderFallback = true);
-      if (flag === "off" || flag === "0") return (softRenderFallback = false);
-    }
     if (typeof document === "undefined" || !document
-        || typeof document.createElement !== "function") return softRenderFallback;
+        || typeof document.createElement !== "function") return result;
     const canvas = document.createElement("canvas");
-    if (!canvas || typeof canvas.getContext !== "function") return (softRenderFallback = true);
     let gl = null;
-    try { gl = canvas.getContext("webgl"); } catch { /* ignore */ }
-    if (!gl) { try { gl = canvas.getContext("experimental-webgl"); } catch { /* ignore */ } }
+    try { gl = canvas?.getContext("webgl"); } catch { /* ignore */ }
+    if (!gl) { try { gl = canvas?.getContext("experimental-webgl"); } catch { /* ignore */ } }
     // 连 WebGL 上下文都拿不到 → 没有硬件合成，backdrop-filter 必定不生效。
-    if (!gl) return (softRenderFallback = true);
+    if (!gl) { result.software = true; return result; }
     let renderer = "";
     let vendor = "";
     try {
@@ -82,17 +69,38 @@ function detectSoftwareRender() {
         vendor = gl.getParameter(gl.VENDOR) || "";
       }
     } catch { /* 读不到渲染器字符串：不判定为软件渲染 */ }
-    softRenderFallback = SOFT_RENDER_RE.test(String(renderer) + " " + String(vendor));
+    result.renderer = String(renderer);
+    result.software = SOFT_RENDER_RE.test(result.renderer + " " + String(vendor));
     // 礼貌释放：只探测一次，但也不给页面永久占一个 WebGL 槽位。
     try {
       const lose = typeof gl.getExtension === "function" && gl.getExtension("WEBGL_lose_context");
       if (lose && typeof lose.loseContext === "function") lose.loseContext();
     } catch { /* ignore */ }
   } catch { /* 探测异常：保持 false（不改变既有行为） */ }
-  return softRenderFallback;
+  return result;
 }
 
-// ── 标题栏容器锚点：运行时探针，不写死宿主构建哈希（#235）─────────────────────
+let softRenderFallback;
+function detectSoftwareRender() {
+  if (softRenderFallback !== undefined) return softRenderFallback;
+  try {
+    if (typeof location !== "undefined" && location && typeof location.search === "string") {
+      let raw = "";
+      if (typeof URLSearchParams === "function") {
+        raw = new URLSearchParams(location.search).get("we-glassfallback") || "";
+      } else {
+        const m = /[?&]we-glassfallback=([^&]*)/.exec(location.search);
+        raw = m ? decodeURIComponent(m[1]) : "";
+      }
+      const flag = String(raw).toLowerCase();
+      if (flag === "on" || flag === "1") return (softRenderFallback = true);
+      if (flag === "off" || flag === "0") return (softRenderFallback = false);
+    }
+  } catch { return (softRenderFallback = false); }
+  return (softRenderFallback = probeGlassRenderer().software);
+}
+
+// ── 标题栏容器锚点：运行时探针，不写死宿主构建哈希─────────────────────
 // 宿主 AppFrame 是那条整页 grid 容器的类名（随机哈希前缀 + 固定 local 名 frame），前缀是
 // CSS-module 的构建哈希：宿主每换一次构建就可能变一次。写进选择器 ⇒ 宿主一升级，标题栏
 // 玻璃（含软件渲染回退两条）就静默失效；而两道硬门都还成立 ⇒ 现场表现是「开关怎么点都
@@ -152,6 +160,69 @@ function syncTitlebarAnchor(on) {
   }
 }
 
+// ── 开屏不接管（#435 glassBootHold）──────────────────────────────────────────
+// 语义：启用后，启动的「开屏阶段」**不挂页面玻璃门**（交给 applyGlass 的 bootHold 选项），
+// 让宿主开屏 / 第三方 boot 动画按原生亮度播完再上玻璃。放行条件二选一，先到先放：
+//   ① 首次交互（pointerdown / keydown / touchstart）—— 用户动了就说明开屏已进入使用态；
+//   ② GLASS_BOOT_HOLD_MAX_MS（10s）上限 —— 开屏动画不在我们的 DOM 契约里，不猜它的
+//      结束标志；给一个硬上限，保证插件最晚 10s 一定接管，不会显得「装了没反应」。
+// 放行后本页生命周期内不再回退（latch），并重跑一次 sync 把玻璃挂上。
+// ⚠️ 只扣留**门控属性**，不动壁纸层：壁纸照常上，页面只是先保持宿主原生底色。
+const GLASS_BOOT_HOLD_MAX_MS = 10000;
+let glassBootHoldArmed = false;
+let glassBootHoldReleased = false;
+let glassBootHoldTimer = null;
+const glassBootHoldOff = [];
+
+function detachGlassBootHold() {
+  if (glassBootHoldTimer) {
+    try { clearTimeout(glassBootHoldTimer); } catch { /* ignore */ }
+    glassBootHoldTimer = null;
+  }
+  for (const off of glassBootHoldOff.splice(0)) {
+    try { off(); } catch { /* ignore */ }
+  }
+  glassBootHoldArmed = false;
+}
+
+function releaseGlassBootHold() {
+  detachGlassBootHold();
+  if (glassBootHoldReleased) return;
+  glassBootHoldReleased = true;
+  // 放行即重算：门控属性由 applyGlass 在本次 sync 里挂回去。
+  try { applyGlassLayer(); } catch { /* 下一次设置变动仍会重算 */ }
+}
+
+function armGlassBootHold() {
+  if (glassBootHoldArmed || glassBootHoldReleased) return;
+  glassBootHoldArmed = true;
+  try {
+    if (typeof window === "undefined" || !window || typeof window.addEventListener !== "function") {
+      // 非浏览器 / 验证沙箱：没有「开屏」，直接放行，绝不把玻璃扣在后台。
+      glassBootHoldArmed = false;
+      glassBootHoldReleased = true;
+      return;
+    }
+    const onInteract = () => releaseGlassBootHold();
+    for (const ev of ["pointerdown", "keydown", "touchstart"]) {
+      window.addEventListener(ev, onInteract, { capture: true, passive: true, once: true });
+      glassBootHoldOff.push(() => window.removeEventListener(ev, onInteract, { capture: true }));
+    }
+    glassBootHoldTimer = setTimeout(releaseGlassBootHold, GLASS_BOOT_HOLD_MAX_MS);
+  } catch {
+    glassBootHoldArmed = false;
+    glassBootHoldReleased = true;
+  }
+}
+
+/** 当前是否处于「开屏不接管」扣留期（顺带装好放行探针，幂等）。 */
+function glassBootHoldActive(selection) {
+  if (!selection || selection.glassBootHold !== true) return false;
+  if (glassBootHoldReleased) return false;
+  armGlassBootHold();
+  return !glassBootHoldReleased;
+}
+
 /**
  * 玻璃层 sync（ADR-0016 迁移）。
  * 主包 emit ⇒ 本函数重跑：全局玻璃量 → 染色地板 → applyGlass 逐面釉层 → 额外补雾化 →
@@ -204,13 +275,13 @@ function applyGlassLayer() {
   const fidNum = Number(selection.glassFidelity);
   const glassFidelity = Number.isFinite(fidNum) ? Math.min(1, Math.max(0, fidNum / 100)) : 1;
   s.setProperty("--we-glass-fidelity", String(glassFidelity));
-  // - 镜面高光强度（#404，0–100，默认 100 = 现状）：只缩放釉光的两组变量 ——
+  // - 镜面高光强度（0–100，默认 100 = 现状）：只缩放釉光的两组变量 ——
   //   主块三档（--we-panel-sheen-*）与侧栏派生那一路（--we-sidebar-sheen）。
   //   100 ⇒ 1 = 与接线前逐值相同；0 = 两组归零，只留底与霜。
   const sheenNum = Number(selection.glassSheenStrength);
   const sheenScale = Number.isFinite(sheenNum) ? Math.min(1, Math.max(0, sheenNum / 100)) : 1;
   s.setProperty("--we-sheen-scale", String(sheenScale));
-  // 宿主 Modal 遮罩浓度（#254）：0–100 ⇒ 0–1；CSS 侧按主题把 --dsw-alias-bg-mask-1
+  // 宿主 Modal 遮罩浓度：0–100 ⇒ 0–1；CSS 侧按主题把 --dsw-alias-bg-mask-1
   // 的 alpha 乘上它（100 = 宿主原值浅 0.24 / 深 0.50，0 = 完全不遮）。
   const maskNum = Number(selection.settingsMaskStrength);
   const maskStrength = Number.isFinite(maskNum) ? Math.min(1, Math.max(0, maskNum / 100)) : 1;
@@ -230,25 +301,44 @@ function applyGlassLayer() {
   s.setProperty("--we-surface-tint-rgb-dark", toRgbTriple(weClampSurfaceColor(glassTintDark, "dark", glassFidelity)));
 
   // ── 玻璃管线：取值解析 / 各面釉层变量 / 门控属性（glass.js）+ 运行期样式通道（glass-extra）。
-  applyGlass(selection, s);
+  // 让路态（皮肤中心互操作）与三态非玻璃模式（light / dark）必须声明在 applyGlass 之前，
+  // 避免 TDZ 以及确保切到浅色/深色原生模式时所有玻璃门控与装饰底板干净退场。
+  const skinYield = typeof skinYieldActive === "function" && skinYieldActive();
+  const domThemeMode = (typeof document !== "undefined" && document.body
+    && typeof document.body.getAttribute === "function")
+    ? document.body.getAttribute("data-we-theme-mode") : "";
+  const liveThemeMode = (domThemeMode === "light" || domThemeMode === "dark" || domThemeMode === "glass")
+    ? domThemeMode
+    : selection.themeMode;
+  const nonGlassMode = liveThemeMode === "light" || liveThemeMode === "dark";
+  // #435：开屏不接管 —— 扣留期传 bootHold，让 applyGlass 整族门控先不挂（见上方机制注释）。
+  applyGlass(selection, s, { bootHold: glassBootHoldActive(selection) && !skinYield });
+  if (nonGlassMode) {
+    document.body.removeAttribute("data-we-composer-native");
+    document.body.removeAttribute("data-we-thinking-native");
+    document.body.removeAttribute("data-we-thinking-glass");
+    document.body.removeAttribute("data-we-table-readability");
+    document.body.removeAttribute("data-we-sidebar-follow");
+    document.body.removeAttribute("data-we-glass-fallback");
+    syncTitlebarAnchor(false);
+    disposeExtraGlassCss();
+    disposeGlassOptics();
+    return;
+  }
   // 额外补雾化的选择器（上游 #200）：玻璃面算完之后同步这条**运行期**样式通道。
   // 静态样式表是构建期常量（styles.js），而这份规则由设置拼出来 ⇒ 单独一个 <style>
   // 标签（见 glass-extra.js；空清单时它一条规则都不生成、标签也撤掉）。
   syncExtraGlassCss(selection);
-  // 插件市场（dsh-market）吸顶条下的内容裁切：门与渐隐宽度都由 applyGlass 写进 body 属性
-  // （data-we-market-sticky），这里只负责"按属性挂/摘 DOM 行为"。放在 applyGlass 之后 ——
-  // 它读的就是刚写出的那份属性。
-  syncMarketStickyClip();
   // 思考块液态玻璃：默认关，保持宿主黑底方便阅读。打开后 CSS 清掉思考条
   // 与推理面的实心底，切到会话同一套雾化。本门控仍在玻璃层就地写 ——
   // 它不是玻璃量，不进 applyGlass 的取值管线。
-  // 让路态（皮肤中心互操作，见主包 src/client.js）：玻璃整族退场 —— 这里与下面 sidebar-follow
-  // 是 applyGlass 之外仅剩的两处玻璃门控点，一并摘。
-  const skinYield = typeof skinYieldActive === "function" && skinYieldActive();
   // 三挡的第二半：正文原生挡（thinkingNative）。它**赢过**玻璃挡 —— 开着时不挂
   // data-we-thinking-glass（互斥在门控层保证，UI 的三挡分段只是维持两键一致）。
   // 原生挡的 CSS 语义见样式表「正文原生挡」块：正文子树（气泡 / markdown 家族）
   // 令牌退回宿主原生值，画布与输入框不碰。
+  // 输入框原生挡（#435）：与 thinkingNative 独立 —— 这一挡只把 composer 退回原生。
+  if (selection.composerNative && !skinYield) document.body.setAttribute("data-we-composer-native", "on");
+  else document.body.removeAttribute("data-we-composer-native");
   if (selection.thinkingNative && !skinYield) document.body.setAttribute("data-we-thinking-native", "on");
   else document.body.removeAttribute("data-we-thinking-native");
   const thinkingGlass = selection.thinkingGlass && !selection.thinkingNative && !skinYield;
@@ -256,7 +346,7 @@ function applyGlassLayer() {
   else document.body.removeAttribute("data-we-thinking-glass");
   if (thinkingGlass && selection.tableReadability !== false) document.body.setAttribute("data-we-table-readability", "on");
   else document.body.removeAttribute("data-we-table-readability");
-  // 标题栏容器锚点（#235）：顶栏玻璃那一族 CSS 只认 [data-we-titlebar-anchor]，不再写死宿主
+  // 标题栏容器锚点：顶栏玻璃那一族 CSS 只认 [data-we-titlebar-anchor]，不再写死宿主
   // 构建哈希 —— 探针判据与理由见本文件 findTitlebarFrame 的注释。关掉标题栏玻璃 / 皮肤让路
   // = 这一面整组不生效，标记也一并摘掉（`&& !skinYield` 正是让路早退路径的摘锚点）。
   syncTitlebarAnchor(selection.titlebarGlass === true && !skinYield);
@@ -293,12 +383,13 @@ function applyGlassLayer() {
   if (selection.sidebarGlass && selection.sidebarFollowGlobal && !skinYield) document.body.setAttribute("data-we-sidebar-follow", "on");
   else document.body.removeAttribute("data-we-sidebar-follow");
 
-  // 软件渲染钩子（#95，见本文件头部 detectSoftwareRender）：@supports 只做语法检查，软件
+  // 软件渲染钩子（见本文件头部 detectSoftwareRender）：@supports 只做语法检查，软件
   // 合成下 backdrop-filter 被静默忽略时它依然为真，所以近不透明回退必须靠运行时
   // 探测来挂载。命中时 CSS（body[data-we-glass-fallback]）让面板/侧栏/内容面/
   // 弹层改用与 @supports 回退完全相同的配方，并显式 backdrop-filter: none。
   if (detectSoftwareRender()) document.body.setAttribute("data-we-glass-fallback", "1");
   else document.body.removeAttribute("data-we-glass-fallback");
+  syncGlassOptics();
 }
 
 /**
@@ -306,6 +397,7 @@ function applyGlassLayer() {
  * 主包拆卸期对本层调用（attachLayer 的 unsubscribe 对面），卸载 / 禁用后 DOM 上不留玻璃态。
  */
 function disposeGlassLayer() {
+  disposeGlassOptics();
   const s = document.body.style;
   s.removeProperty("--we-blur");
   s.removeProperty("--we-saturate");
@@ -334,17 +426,18 @@ function disposeGlassLayer() {
   // 标题栏液态玻璃门（与上面那个同批）：漏撤 ⇒ 插件卸载 / 禁用后，顶栏仍挂着玻璃底与
   // 雾化层，而壳层自己的不透明底色被压住 —— 表现为"插件没了，标题栏还是玻璃的"。
   document.body.removeAttribute("data-we-titlebar-glass");
-  // 标题栏容器的锚点标记（#235，挂在**宿主元素**上而非 body）：同批摘掉 —— 它是本插件
+  // 标题栏容器的锚点标记（挂在**宿主元素**上而非 body）：同批摘掉 —— 它是本插件
   // 打到宿主 DOM 上的属性，插件禁用 / HMR 卸载后不能留在页面上。
   if (typeof document !== "undefined" && document
       && typeof document.querySelectorAll === "function") {
     for (const el of document.querySelectorAll("[data-we-titlebar-anchor]")) el.removeAttribute("data-we-titlebar-anchor");
   }
-  // 思考块液态玻璃门（PR #130 引入）：同批的卸载残留口径 —— 漏撤 ⇒ 插件卸载后
+  // 思考块液态玻璃门（引入）：同批的卸载残留口径 —— 漏撤 ⇒ 插件卸载后
   // 宿主思考条的规则组照旧生效。合并 #132 时补上（第 ⑨ 组清理对称判据的要求）。
   // 三挡的另一半（对话区原生挡）同批：漏撤 ⇒ 卸载后对话区令牌仍被钉回原生值。
   document.body.removeAttribute("data-we-thinking-glass");
   document.body.removeAttribute("data-we-thinking-native");
+  document.body.removeAttribute("data-we-composer-native");
   document.body.removeAttribute("data-we-table-readability");
   // ⚠️ W5 新增的三个门控属性**也必须在这里撤掉**（与上面两个同批）：
   //    漏掉它们 ⇒ 插件被禁用 / HMR 卸载后，宿主 DOM 上仍留着 `data-we-glass-chat` /
@@ -371,7 +464,7 @@ function disposeGlassLayer() {
   //    它们分散在三个面、名字不同，显式列出比"一个前缀循环"更不容易漏。
   for (const v of [
     "--we-settings-window-blur", "--we-settings-window-alpha",
-    "--we-left-sidebar-blur", "--we-left-sidebar-alpha",
+    "--we-left-sidebar-blur", "--we-left-sidebar-alpha", "--we-left-sidebar-fidelity",
     "--we-titlebar-blur", "--we-titlebar-alpha",
     "--we-floaters-blur", "--we-floaters-alpha",
     "--we-hovercard-blur", "--we-hovercard-alpha",
@@ -381,12 +474,12 @@ function disposeGlassLayer() {
     "--we-chat-glass-fidelity", "--we-chat-surface-tint-light", "--we-chat-surface-tint-dark",
     "--we-chat-surface-tint-rgb-light", "--we-chat-surface-tint-rgb-dark",
   ]) s.removeProperty(v);
-  // 额外补雾化通道（#200）：这一份是**运行期生成的** <style>，不在静态样式表里 ⇒
+  // 额外补雾化通道：这一份是**运行期生成的** <style>，不在静态样式表里 ⇒
   // 必须显式撤标签（与上面那批 body 属性 / 变量成对，理由同"清理对称性"）。
   disposeExtraGlassCss();
-  // 市场吸顶条裁切：摘监听 + 把写在宿主元素上的 mask 全部还回去（成对，理由同"清理对称性"）。
-  stopMarketStickyClip();
-  document.body.removeAttribute("data-we-market-sticky");
+  // #435：开屏不接管的探针 / 定时器同批撤除（插件禁用或 HMR 重挂后才重新计一轮）。
+  detachGlassBootHold();
+  glassBootHoldReleased = false;
 }
 
 export { applyGlassLayer, disposeGlassLayer, detectSoftwareRender };

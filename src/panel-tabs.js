@@ -17,7 +17,7 @@
  *     面板的 `sel` / 页签需要的局部视图状态 / 处理器。**多传字段无害，漏传会当场
  *     ReferenceError**（守卫会抓住）—— 这是刻意选的失败方式：响亮且可定位。
  *   · 页签**只做"读 + 组装 React 树"**，四类越界由 `test/verify-client.mjs` 的接缝判据钉住
- *     （与 `src/picker-modal.js` / `src/picker-props-panel.js` **同一条口径**）：
+ *     （与 `src/picker/picker-modal.js` / `src/picker/picker-props-panel.js` **同一条口径**）：
  *       ① 不得引用 `selection`（写入经 ctx 的 `setSetting` / `setTransient` 两个入口）；
  *       ② 不得调 `emit(`（通知归处理器）；
  *       ③ 不得改写 **ctx 别名**指向的东西（`editing` = `selection.editing`、`sel` = store 快照…）
@@ -36,7 +36,7 @@
  *
  * 域模块的**节渲染器**按域住在同族兄弟模块（构建期内联在本文件之前，见 scripts/build-client.mjs 的
  * INLINE_MODULES）：src/panel-tabs/appearance.js / -mascot.js / -effects.js / -advanced.js；壁纸库的
- * 壁纸库 4 节 + 播放 2 节渲染器随子包走（packages/media-bridge/src/*），经面板节注册表挂回来。本文件只留八个 render*Tab
+ * 壁纸库 4 节 + 播放 2 节渲染器随子包走（packages/media-bridge/src/*），经面板节注册表挂回来。本文件只留 `render*Tab` 装配
  * （守卫与 src/client.js 的调用点都按名字取它们，导出名必须在**本文件**里有绑定）与
  * extensionModules()。主包内搬出的 render*Section / renderMascotFormCards 等仍是同一工厂作用域的
  * 自由名字（打包后同作用域；按文件 import 的台架按既有口径挂全局）；**子包**的渲染器
@@ -85,30 +85,178 @@ function weComponentVisibleOf(components, name) {
   // 与上一版的差别只有一处：**「玻璃 UI」与「侧边栏圆角」对调**（前者上移到细节之后）。
   // 首行的空解构是**契约**（test/verify-scene-live.mjs 的『每个页签首行都从 ctx 解构』）：
   // 本页签只把 ctx 转交给各节、自己不读字段 —— 所以那不是无操作声明，是"要什么写在签名处"。
+  // ── 1:1 Prismux 外观顶部分段导航栏（主题与配色 / 液态玻璃与圆角 / 字体与排版 / Beta 实验室）──
+  // 设置页与侧边栏共用同一份 4 档分段导航；隔离单测未传 `appearanceSubTab` 时按 `"all"` 渲染，
+  // 保持全量可达校验同时让真实界面彻底告别旧版 6 条折叠长墙。
+  function weAppearanceTabLocks(sel) {
+    const themeNow = (typeof glassThemeCurrentMode === "function" && glassThemeCurrentMode())
+      || ((sel && (sel.themeMode === "light" || sel.themeMode === "dark")) ? sel.themeMode : "glass");
+    const betaOn = Boolean(sel && sel.glassInnerCornersBeta === true);
+    const nonGlass = themeNow !== "glass";
+    const glassLocked = nonGlass || betaOn;
+    const glassReason = nonGlass
+      ? weT("浅色 / 深色模式下已禁用玻璃圆角设置")
+      : (betaOn ? weT("已开启「玻璃圆角态（Beta）」，请前往「Beta」页签调节") : "");
+    const betaLocked = nonGlass;
+    const betaReason = nonGlass ? weT("浅色 / 深色模式下已禁用 Beta 玻璃圆角") : "";
+    return { themeNow, betaOn, glassLocked, glassReason, betaLocked, betaReason };
+  }
+
+  function renderAppearanceSubTabBar(ctx) {
+    const { appearanceSubTab, onAppearanceSubTab, surface, sel, onResetModule } = ctx;
+    if (!appearanceSubTab || appearanceSubTab === "all" || typeof onAppearanceSubTab !== "function") return null;
+    const isSidebar = surface === "sidebar";
+    const locks = weAppearanceTabLocks(sel);
+    const betaOn = locks.betaOn;
+    const effectiveTab = ((appearanceSubTab === "glass" && locks.glassLocked)
+      || (appearanceSubTab === "beta" && locks.betaLocked))
+      ? "theme"
+      : appearanceSubTab;
+    const tabs = [
+      { id: "theme", label: isSidebar ? weT("主题配色") : weT("主题与配色") },
+      { id: "glass", label: isSidebar ? weT("玻璃圆角") : weT("液态玻璃与圆角"), locked: locks.glassLocked, lockReason: locks.glassReason },
+      { id: "typography", label: isSidebar ? weT("字体排版") : weT("字体与排版") },
+      { id: "beta", label: isSidebar ? "Beta" : weT("Beta 实验室"), isBeta: true, locked: locks.betaLocked, lockReason: locks.betaReason },
+    ];
+    return React.createElement("div", {
+      className: "we-pmx-subbar" + (isSidebar ? " is-compact" : ""),
+      key: "appearance-subbar",
+    },
+      React.createElement("div", {
+        className: "we-pmx-subtabs",
+        role: "tablist",
+        "aria-label": weT("外观子分区"),
+      },
+        tabs.map((t) => {
+          const locked = t.locked === true;
+          const active = !locked && effectiveTab === t.id;
+          return React.createElement("button", {
+            key: t.id,
+            type: "button",
+            role: "tab",
+            disabled: locked,
+            "aria-disabled": locked ? "true" : undefined,
+            "aria-selected": active ? "true" : "false",
+            title: locked ? t.lockReason : undefined,
+            className: "we-pmx-subtab"
+              + (active ? " is-active" : "")
+              + (locked ? " is-locked" : "")
+              + (t.isBeta ? " is-beta" : "")
+              + (t.isBeta && betaOn && !locked ? " is-beta-on" : ""),
+            onClick: () => { if (!locked) onAppearanceSubTab(t.id); },
+          },
+            locked && React.createElement("svg", {
+              className: "we-pmx-subtab-lock",
+              viewBox: "0 0 16 16",
+              width: "11",
+              height: "11",
+              fill: "none",
+              stroke: "currentColor",
+              strokeWidth: "1.8",
+              strokeLinecap: "round",
+              strokeLinejoin: "round",
+              "aria-hidden": "true",
+            },
+              React.createElement("rect", { x: "3", y: "7.2", width: "10", height: "6.8", rx: "1.8" }),
+              React.createElement("path", { d: "M5.2 7.2V5.1a2.8 2.8 0 0 1 5.6 0v2.1" }),
+            ),
+            React.createElement("span", null, t.label),
+            t.isBeta && betaOn && !locked && React.createElement("span", { className: "we-pmx-subtab-dot", "aria-hidden": "true" }),
+          );
+        }),
+      ),
+      !isSidebar && typeof onResetModule === "function" && React.createElement("div", { className: "we-pmx-subbar-actions" },
+        React.createElement("button", {
+          type: "button",
+          className: "we-picker__btn we-pmx-subbar-btn",
+          title: weT("把当前外观子分区的参数恢复为默认值"),
+          onClick: () => {
+            if (effectiveTab === "theme") { onResetModule("theme"); onResetModule("uiColor"); }
+            else if (effectiveTab === "glass") { onResetModule("glass"); onResetModule("detail"); onResetModule("corners"); }
+            else if (effectiveTab === "typography") { onResetModule("font"); }
+            else if (effectiveTab === "beta") { onResetModule("theme"); onResetModule("glass"); }
+          },
+        }, weT("恢复默认")),
+      ),
+    );
+  }
+
   function renderAppearanceTab(ctx) {
     const { } = ctx;
-    // 尾部续接的注册节（fonts 落默认位 100 在最后）。⚠️ glass 不在这条通道上：它有**内置位**
-    // （第三节，由下面的 renderAppearanceGlassSection 占位桩锚定）⇒ 排除，否则一节画两遍
-    // （ADR-0016 第二刀：渲染器住 packages/glass，按 id 从注册表取）。
+    const subTab = (ctx && typeof ctx.appearanceSubTab === "string" && ctx.appearanceSubTab) ? ctx.appearanceSubTab : "all";
+    const tabbed = subTab !== "all";
+    // 在真实界面分段模式下，切换到某子页签即直接展开对应功能卡，彻底告别折叠条堆叠噪声。
+    const effectiveCtx = tabbed
+      ? Object.assign({}, ctx, {
+        tabbedAppearance: true,
+        uiColorOpen: true,
+        glassUiOpen: true,
+        glassZonesOpen: true,
+        detailOpen: true,
+        cornersOpen: true,
+        fontOpen: true,
+      })
+      : ctx;
     const registered = wePanelSectionsOf("appearance")
       .filter((section) => section.id !== "glass")
       .map((section) => (
-        React.createElement(React.Fragment, { key: section.id }, section.render(ctx))
+        React.createElement(React.Fragment, { key: section.id }, section.render(effectiveCtx))
       ));
+    if (tabbed) {
+      // 浅/深色模式下统一锁定「玻璃圆角」与「Beta」页签；玻璃态开启 Beta 时锁定「玻璃圆角」页签；
+      // 停留在已锁定页签时自动回落至「主题配色」，不展示空占位页，且所有原参数保留不变。
+      const locks = weAppearanceTabLocks(effectiveCtx.sel);
+      const effectiveSubTab = ((subTab === "glass" && locks.glassLocked)
+        || (subTab === "beta" && locks.betaLocked))
+        ? "theme"
+        : subTab;
+      let body = null;
+      if (effectiveSubTab === "theme") {
+        body = React.createElement(React.Fragment, null,
+          renderAppearanceThemeSection(Object.assign({}, effectiveCtx, { themePart: "mode" })),
+          renderAppearanceGlassSection(Object.assign({}, effectiveCtx, { glassPart: "presets" })),
+          renderAppearanceUiColorSection(effectiveCtx),
+          renderAppearanceThemeSection(Object.assign({}, effectiveCtx, { themePart: "thinking" })),
+        );
+      } else if (effectiveSubTab === "glass") {
+        // 分段模式下「边框」已并入「玻璃材质」、「市场吸顶条裁切」已并入「区域玻璃 → 高级与兼容」，避免孤立零散卡片。
+        body = React.createElement(React.Fragment, null,
+          renderAppearanceGlassSection(Object.assign({}, effectiveCtx, { glassPart: "glass" })),
+          renderAppearanceSidebarCornersSection(effectiveCtx),
+        );
+      } else if (effectiveSubTab === "typography") {
+        body = registered.length
+          ? React.createElement(React.Fragment, null, registered)
+          : React.createElement("div", { className: "we-picker__section", key: "typography-unavailable" },
+              React.createElement("div", { className: "we-picker__section-head" },
+                React.createElement("span", { className: "we-picker__section-label" }, weT("字体排版")),
+              ),
+              React.createElement("div", { className: "we-picker__hint" },
+                weT("字体排版需要「字体」子包；当前子包未启用或未加载。")),
+            );
+      } else if (effectiveSubTab === "beta") {
+        const betaZonesCard = renderAppearanceGlassSection(Object.assign({}, effectiveCtx, { glassPart: "betaZones" }));
+        body = typeof renderAppearanceBetaSection === "function"
+          ? renderAppearanceBetaSection(effectiveCtx, betaZonesCard)
+          : null;
+      }
+      return React.createElement("div", { className: "we-pmx-appearance-hub", "data-we-appearance-subtab": effectiveSubTab },
+        renderAppearanceSubTabBar(Object.assign({}, ctx, { appearanceSubTab: effectiveSubTab })),
+        body,
+      );
+    }
     return React.createElement(React.Fragment, null,
       renderAppearanceThemeSection(ctx),
-      renderAppearanceDetailSection(ctx),
       renderAppearanceGlassSection(ctx),
+      renderAppearanceDetailSection(ctx),
       renderAppearanceSidebarCornersSection(ctx),
-      // 「全局 UI 配色」在「全局字体」**上面**（用户口径：「变成全局UI配色放在全局字体上面」）；
-      // 原「输入光标」节已撤销，其唯一一行（光标颜色）并入本节（见该渲染器的 ③）。
       renderAppearanceUiColorSection(ctx),
       registered,
     );
   }
 
   // 「主题预设」+「玻璃 UI」节的**注册表占位桩**（ADR-0016 第二刀）：真渲染器住 packages/glass
-  // （它把自己的 render 登记进 src/extension-registry.js 的面板节注册表）。这里按 id 取出来、
+  // （它把自己的 render 登记进 src/extensions/extension-registry.js 的面板节注册表）。这里按 id 取出来、
   // 在内置位（第三节）上调它 —— 屏上顺序与搬迁前逐字一致，两种档面（设置页 / 侧栏）同一条路。
   // 注册表里没有 = 该子包没装 / 行被关 ⇒ 返回 null（React 对 null 子节点零渲染）⇒
   // **缺的是这一节，不是这一页**（D3①/D3③；fonts 那条尾部通道同款语义）。
@@ -119,7 +267,7 @@ function weComponentVisibleOf(components, name) {
   }
 
 
-  // 模块级 ↺ 的**薄包装**（issue #192）：真实现住在 `src/module-reset.js`（panel-tabs 与
+  // 模块级 ↺ 的**薄包装**：真实现住在 `src/ui/module-reset.js`（panel-tabs 与
   // glass-panel 共用，抽出来才能让挂载台 import 真实现）。这里只把"取词 + 处理器"两样外界
   // 喂给它 —— 中文因此留在本文件的 `weT(...)` 里（i18n 扫描器认这个形态；写进被调模块会
   // 被判成"裸中文"），各节调用点则保持 `moduleResetButton("模块名", onResetModule)` 这么短。
@@ -136,20 +284,19 @@ function weComponentVisibleOf(components, name) {
 
   function renderAudioTab(ctx) {
     const { onToggleAudio, onVideoVolume, sel } = ctx;
-    // 声音：壁纸音轨（视频 / 场景内嵌 MP4 / 场景包内音频共用一套设置）。
-    // 系统音频反应 / 媒体信息两键**恒为常开**（schema kind 'const'）：
-    // 面板不提供页面定义，运行时两侧一律按默认接入读值。
+    // 声音控制：壁纸音轨（视频 / 场景内嵌 MP4 / 场景包内音频共用一套设置）。
+    // 按 Prismux 播放面板顺序：开关置顶、音量滑块紧随其后。
     return React.createElement(React.Fragment, null,
       React.createElement("div", { className: "we-picker__section" },
         React.createElement("div", { className: "we-picker__section-head" },
-          React.createElement("span", { className: "we-picker__section-label" }, weT("声音")),
+          React.createElement("span", { className: "we-picker__section-label" }, weT("声音控制")),
         ),
-        SliderRow(weT("音量"), 0, 100, 5,
-          Math.round((Number(sel.videoVolume) || 0) * 100), onVideoVolume, "%"),
         switchRow(weT("壁纸音轨"), sel.videoAudioEnabled !== false, () => onToggleAudio(), {
-          hint: weT("关闭=静音（保留音量数值）· 开启时音量 0 自动 50%"),
+          hint: weT("关闭=静音（保留音量数值）· 开启时音量 0 自动提至 50%"),
           tooltip: weT("视频壁纸与场景壁纸（内嵌 MP4 音轨 / 包内独立音频）共用；默认静音，开启时若音量为 0 会自动提到 50%"),
         }),
+        SliderRow(weT("音量"), 0, 100, 5,
+          Math.round((Number(sel.videoVolume) || 0) * 100), onVideoVolume, "%"),
       ),
     );
   }
@@ -196,7 +343,7 @@ function weComponentVisibleOf(components, name) {
         sel.mascotError
           && React.createElement("div", { className: "we-picker__hint we-avatar-error", key: "rope-custom-err" }, sel.mascotError),
         // 吉祥物大小的**显示刻度**与存储刻度不同（ropeScale = 倍率，滑杆值本身也是倍率）：
-        // 右侧是 `Math.round(scale*100)+"%"` 的预格式化整串 ⇒ 保持只读回显（#255⑤ 明确保留）。
+        // 右侧是 `Math.round(scale*100)+"%"` 的预格式化整串 ⇒ 保持只读回显（明确保留）。
         SliderRow(weT("吉祥物大小"), ROPE_SCALE_MIN, ROPE_SCALE_MAX, ROPE_SCALE_STEP,
           sel.ropeScale, onRopeScaleChange, Math.round(sel.ropeScale * 100) + "%", "rope-scale"),
       ),
@@ -221,38 +368,68 @@ function weComponentVisibleOf(components, name) {
         }, sidebarSurface ? weT("去挑一张 ›") : weT("选择壁纸")),
       );
     }
-    // P-D S3d：播放配置两节（倍速/帧率上限 order 60、适配/翻转 order 70）已搬进壁纸子包的
-    // 浏览器半边 ⇒ 组装点只按注册表续接（`wePanelSectionsOf('playback')`，与 library 页签同款）。
-    // 注册表为空 ⇒ 只是少这两节，整页签照旧渲染（与 library 的降级口径一致）。
-    const registered = wePanelSectionsOf("playback").map((section) => (
-      React.createElement(React.Fragment, { key: section.id }, section.render(ctx))
-    ));
+    const playbackSections = wePanelSectionsOf("playback");
+    const fitSec = playbackSections.find((s) => s.id === "wallpaper-fit");
+    const rateSec = playbackSections.find((s) => s.id === "wallpaper-playback-rate");
+    const extraSecs = playbackSections.filter((s) => s.id !== "wallpaper-fit" && s.id !== "wallpaper-playback-rate");
+    // ── 对标 Prismux PlaybackSections：按职责拆分为精简独立卡片，告别 20 项单卡大墙 ──
+    const showPlaybackPower = (rateSec && sel.type === "video")
+      || (typeof ctx.onPauseOnHidden === "function" || typeof ctx.onPauseOnBlur === "function");
     return React.createElement(React.Fragment, null,
-      React.createElement("div", { className: "we-picker__section" },
+      renderEffectsSlidersSection(ctx),
+      React.createElement("div", { className: "we-picker__section", key: "fx-framing" },
         React.createElement("div", { className: "we-picker__section-head" },
-          React.createElement("span", { className: "we-picker__section-label" }, weT("画面")),
+          React.createElement("span", { className: "we-picker__section-label" }, weT("构图与适配")),
+          React.createElement("span", { className: "we-section-head-meta" }, weT("双击标签复位")),
         ),
-        renderEffectsSlidersSection(ctx),
-        renderEffectsLiveSection(ctx),
-        renderEffectsSourceSection(ctx),
-        registered,
+        fitSec ? fitSec.render(ctx) : null,
+        fitSec && React.createElement("div", { className: "we-picker__subdivider", "aria-hidden": "true" }),
+        renderEffectsFramingControls(ctx),
       ),
+      renderEffectsScrimSection(ctx),
+      showPlaybackPower && React.createElement("div", { className: "we-picker__section", key: "fx-video-rate" },
+        React.createElement("div", { className: "we-picker__section-head" },
+          React.createElement("span", { className: "we-picker__section-label" }, weT("播放与节能")),
+        ),
+        rateSec && sel.type === "video" ? rateSec.render(ctx) : null,
+        typeof ctx.onPauseOnHidden === "function" && switchRow(weT("遮挡 / 最小化自动暂停"), sel.pauseOnHidden !== false, ctx.onPauseOnHidden, {
+          key: "fx-pause-hidden",
+          hint: weT("窗口被遮挡或最小化时立即 0 FPS 挂起"),
+        }),
+        typeof ctx.onPauseOnBlur === "function" && switchRow(weT("窗口失焦时暂停"), sel.pauseOnBlur === true, ctx.onPauseOnBlur, {
+          key: "fx-pause-blur",
+          hint: weT("切到其他应用时暂停渲染"),
+        }),
+      ),
+      renderEffectsLiveSection(ctx),
+      renderEffectsSourceSection(ctx),
+      extraSecs.map((section) => (
+        React.createElement(React.Fragment, { key: section.id }, section.render(ctx))
+      )),
     );
   }
 
-  // 这一层只**按顺序组装**各节 —— 于是"这个页签有哪几节、什么顺序"
-  // 一眼可读（判据按真渲染的节序列钉住，见 verify-scene-live 的节顺序一节）。
-  // 首行的空解构是**契约**（test/verify-scene-live.mjs 的『每个页签首行都从 ctx 解构』）：
-  // 本页签只把 ctx 转交给各节、自己不读字段 —— 所以那不是无操作声明。
   function renderAdvancedTab(ctx) {
     const { } = ctx;
     return React.createElement(React.Fragment, null,
-      renderAdvancedBrowsingSection(ctx),
-      renderAdvancedCompatSection(ctx),
-      renderAdvancedAdapterSection(ctx),
       renderAdvancedPowerSection(ctx),
       renderAdvancedCacheSection(ctx),
-      renderAdvancedDiagSection(ctx),
+      // ── 界面与兼容卡片：常用布局开关置顶，低频的兼容/适配器/诊断收进默认折叠抽屉 ──
+      React.createElement("div", { className: "we-picker__section", key: "adv-compat" },
+        React.createElement("div", { className: "we-picker__section-head" },
+          React.createElement("span", { className: "we-picker__section-label" }, weT("界面与兼容")),
+        ),
+        renderAdvancedBrowsingSection(ctx),
+        React.createElement("details", { className: "we-picker__adv-fold", key: "adv-compat-fold" },
+          React.createElement("summary", null, weT("高级与诊断")),
+          React.createElement("div", { className: "we-picker__adv-fold-body" },
+            renderAdvancedCompatSection(ctx),
+            React.createElement("div", { className: "we-picker__subdivider", "aria-hidden": "true" }),
+            renderAdvancedAdapterSection(ctx),
+            renderAdvancedDiagSection(ctx),
+          ),
+        ),
+      ),
     );
   }
   // ── 「扩展」页签：后续功能的**模块容器** ─────────────────────────────────────
@@ -284,12 +461,12 @@ function weComponentVisibleOf(components, name) {
   //   · 模块**不得**自己写设置 / 发通知 / 持有状态：本文件是渲染器（契约见文件头），
   //     要动状态就把动作做成 src/client.js 的具名处理器、经 ctx 传进来。
   // 现有三项 —— **本文件不再枚举它们**（P-A 起）：
-  //   一号 = 自定义会话头像（src/ext-avatar.js + src/avatar-layer.js，会话界面上的 DOM 补丁），
+  //   一号 = 自定义会话头像（src/extensions/ext-avatar.js + src/extensions/avatar-layer.js，会话界面上的 DOM 补丁），
   //          **留在主包**，由 src/client.js 在模块作用域自登记；
   //   二号 = 点击效果与拖尾效果（packages/fx）、三号 = 3D 效果（packages/parallax）**各自
   //          是一个独立包** —— 三份 bundle 的求值顺序不保证，同一个工厂作用域里再也放不下
   //          一份"按数组顺序排好的清单"，于是"谁登记了什么"落在一张共享注册表上
-  //          （src/extension-registry.js；跨包通道见 ADR-0014 S5.1 / S5.4）。
+  //          （src/extensions/extension-registry.js；跨包通道见 ADR-0014 S5.1 / S5.4）。
   // ⚠️ **顺序即屏上顺序**：跨包顺序**不能**靠数组序（bundle 求值顺序不是契约），改由描述符的
   //    `order` 声明（avatar=1 / fx=2 / parallax=3），排序 = (order, 注册序)。
   //    加第四项 = 在它自己的包里调 `weRegisterExtensionModule(id, descriptor)`，本文件零改动。
@@ -303,10 +480,9 @@ function weComponentVisibleOf(components, name) {
   // 所以说明文字只能写在函数外面 —— 见 test/verify-scene-live.mjs 的『每个页签首行都从 ctx 解构』。
   function renderExtensionsTab(ctx) {
     const { onResetModule } = ctx;
-    // ── D3 可见面 gate（ADR-0013 D3①/D3③）：该组件行关掉 ⇒ **整块不渲染**（返回 null，
-    // 界面不显示；配置项由调用方按同一判据隐藏）。判据：test/verify-component-visibility.mjs
-    // 的"声明落点必须被 gate"双向对账。唯一实现在 src/client.js 的 weComponentVisible。
-    if (!weComponentVisibleOf(ctx.sel && ctx.sel.inventory && ctx.sel.inventory.components, 'mascot-avatar')) return null;
+    // ⚠️ 本页签**不**整块 gate：mascot-avatar 行只该藏它自己的头像模块（已在
+    // renderAvatarIsland 里 gate），整页 gate 会连带隐藏 pet-link / fx / parallax
+    // 这些**别的组件行**的模块（关一行却藏了整页，属于过度隐藏）。
     const modules = extensionModules();
     return React.createElement(React.Fragment, null,
       React.createElement("div", { className: "we-picker__section" },
@@ -361,7 +537,7 @@ function weComponentVisibleOf(components, name) {
     const qrCards = [
       {
         key: "qq",
-        title: weT("🐧 QQ 群 · DSHWE | LLM 讨论群"),
+        title: weT("🐧 QQ 群 · DSHWE | LLM 赛博算命群"),
         // 图本体是随包 PNG（lib/about/），这里只给路径 —— apiUrl 补 BASE 前缀。
         src: apiUrl(ABOUT_QR_QQ_PATH),
         alt: weT("QQ 群二维码"),
@@ -381,6 +557,7 @@ function weComponentVisibleOf(components, name) {
       weT("🧩 oneincase —— 内置 WebWallGL 实时渲染引擎与 media-bridge 媒体中间件的作者：场景 / 网页壁纸的实时渲染，以及 Windows / macOS / Linux 三平台的原生媒体链路，都建立在它们之上"),
       weT("🛠️ YV3507 —— 提交量最大的贡献者：从早期场景渲染器起步，到静态帧系列修复、液态玻璃令牌体系、实时帧链路与多轮大型重构，几乎每个里程碑都有他"),
       weT("🎨 yuxilao —— scene-gl 的 Linux 实时渲染管线（WebGL2 官方 shader 驱动）、轮换交接与 GPU 帧回填"),
+      weT("🐟 Fish-under-sea —— 项目协作者：桌宠联动（pet-link / dsh-pet-dshwe）与一键安装引导、出厂预设与液态玻璃宿主适配，以及侧边栏与设置界面 UI/UX 全面重构"),
       weT("🍎 Jerry —— 在三平台原生支持落地之前，macOS 侧的适配与贡献路径由他维护"),
       weT("🌟 还有 SiriLee、libiwolve、0-007pro、jujubaoj646-star、xiahou001、wilianyichen、hecoococ、ShamSky88、Rekk0、Y1X1n 等贡献者，以及所有通过 issue 反馈与 PR 参与改进的朋友 —— 谢谢你们！"),
     ];
@@ -480,7 +657,7 @@ function weComponentVisibleOf(components, name) {
   }
 
 
-  // ── 页签级重置（issue #192 用户口径：「每个选项卡后面加重置，重置指定选项卡」）──────────
+  // ── 页签级重置（用户口径：「每个选项卡后面加重置，重置指定选项卡」）──────────
   // 压在**每个页签内容的最末尾**，由 client.js 的渲染点在 renderActiveTab() 之后统一挂 ——
   // 六处渲染器各挂一遍必然漏一个，挂一处才是结构性的。
   // 走两步确认：整页设置量不小（外观页就有 60 个键）且不可撤销 ⇒ 与模块级 ↺ 分档
@@ -514,7 +691,7 @@ function weComponentVisibleOf(components, name) {
     );
   }
 
-  // ── 全局重置节（issue #192，压在「系统」页签末尾）──────────────────────────────
+  // ── 全局重置节（压在「系统」页签末尾）──────────────────────────────
   // 三档里的最高一档：**模块 < 页签 < 全局**。全局必须二次确认（不可撤销）。
   // 二次确认复用 client.js 既有的 `armConfirm` / `renderConfirmRow` 两步构件 ——
   // `selection.armedConfirm` 是单值 ⇒ 结构上同一时刻只有一个动作待确认。

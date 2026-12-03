@@ -10,7 +10,10 @@
 function RopeDock() {
   useWeLocale(); // 语言切换 → 吉祥物/抽屉里的文案跟着换（见 src/i18n/i18n.js）
   const sel = useStore();
-  const hidden = !sel.ropeShown;
+  // 组件行（mascot-avatar 子包）被关掉 ⇒ 整只吉祥物与抽屉都不挂：立绘与自定义图都走该子包的
+  // /mascot 路由，行关掉后路由整族消失，留着只会得到一张破图 + 一个无内容的点击热区。
+  const componentOn = weComponentVisible(sel.inventory && sel.inventory.components, 'mascot-avatar');
+  const hidden = !sel.ropeShown || !componentOn;
   // 立绘：自定义优先（用户导入的那张），否则当前形态的内置图（同一条解析见 ropeArtOf）。
   const art = ropeArtOf(sel);
   const scale = clampNum(sel.ropeScale, ROPE_SCALE_MIN, ROPE_SCALE_MAX, 1);
@@ -101,7 +104,7 @@ function RopeDock() {
     }
   };
   // 吉祥物触发的统一入口（click / 手势 / 快捷键共用一组模块级开关，见
-  // src/sidebar-right.js 的 wallSidebarToggle/Open/Close）：官方态 → 控制器切换
+  // src/ui/sidebar-right.js 的 wallSidebarToggle/Open/Close）：官方态 → 控制器切换
   // 右侧栏（展开且正显示「壁纸」⇒ 收起；否则展开并聚焦本 tab）；抽屉态 → 开关抽屉。
   const finishDrag = (clientX, clientY, canceled) => {
     const d = dragRef.current;
@@ -186,7 +189,7 @@ function RopeDock() {
     if (hidden) setOpen(false);
   }, [open, hidden]);
 
-  // 模块桥（src/sidebar-right.js 的 ropeDrawerControl）：抽屉的三个动作注册给
+  // 模块桥（src/ui/sidebar-right.js 的 ropeDrawerControl）：抽屉的三个动作注册给
   // 快捷键与统一开关使用 —— 组件 state 只能由组件自己改。吉祥物隐藏时撤销注册
   // （此时抽屉开不出来，快捷键 resolve 走 pass 不吞键）；卸载时同样撤销。
   React.useEffect(() => {

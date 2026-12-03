@@ -504,6 +504,7 @@ async function main() {
     // 再：verify 95→96 / all 108→109 —— 新增 `test/verify-tolerant-register.mjs`（#267 升级重复路由容错）。
     // 再：verify 96→97 / all 109→110 —— 新增 `test/verify-resume-repaint.mjs`（#274 遮挡恢复重绘契约）。
     // 再：verify 97→98 / all 110→111 —— 新增 `test/verify-lazy-engine-dir.mjs`（#218 运行期依赖惰性解析）。
+    // 再：verify 110→111 / all 123→124 —— 新增 `test/verify-workshop.mjs`（创意工坊族离线判据）。
     // 再：verify 98→99 / all 111→112 —— 新增 `test/verify-cache-keys.mjs`（#208 缓存键短哈希、与 checkout 深度解耦）。
     // 再：verify 99→100 / all 112→113 —— 新增 `test/verify-titlebar-anchor.mjs`（#235 标题栏运行时锚点探针）。
     // 再：verify 100→102 / all 113→115 —— 新增 `test/verify-slides.mjs` 与
@@ -514,7 +515,14 @@ async function main() {
     // 再：verify 105→106 / all 118→119 —— 新增 `test/verify-url-import-route.mjs`（#320 URL 导入路由守卫）。
     // 再：verify 106→107 / all 119→120 —— 新增 `test/verify-media-size.mjs`（#304 方向筛选的
     //     图片文件头 / MP4 tkhd 宽高解析）。
-    const CHAIN_FLOOR = { verify: 110, docs: 6, smoke: 6, all: 123 };    /** 地板表与 GROUPS 的对齐体检：键名必须与**组名**逐一对齐（纯函数 ⇒ 负对照可直接喂）。 */
+    // 两条 optics 守卫紧接主线的 111/124 步。
+    // 再：verify 113→114 / all 126→127 —— 新增 `test/verify-upload-remove.mjs`（壁纸删除面：
+    //     目录递归删 + 越界 / 无主 / 缺 project.json 的拒绝面 + 单文件不回归）。
+    // verify 114→115 / all 127→128：新增 test/verify-glass-composer-native.mjs（#435 输入框原生挡）。
+    // verify 115→116 / all 128→129：新增 test/verify-glass-boot-hold.mjs（#435 开屏不接管：
+    //     扣留整族门控 + 两路放行 + 放行后重挂 + dispose 复位）。
+    // verify 116→117 / all 129→130：新增 test/verify-glass-theme.mjs（原生外观行锁定与主题自愈）。
+    const CHAIN_FLOOR = { verify: 117, docs: 6, smoke: 7, all: 131 };    /** 地板表与 GROUPS 的对齐体检：键名必须与**组名**逐一对齐（纯函数 ⇒ 负对照可直接喂）。 */
     const floorGaps = (groups, floors) => groups.map(([, g]) => g).filter((g) => !Number.isInteger(floors[g]));
     const problems = floorGaps(GROUPS, CHAIN_FLOOR).map((g) => '地板表缺组 ' + g
       + '（键名要写**组名**：`verify`/`docs`/`smoke`/`all`，不是脚本键名 `verify:docs`/`verify:all`）');

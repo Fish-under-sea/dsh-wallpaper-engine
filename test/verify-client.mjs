@@ -10,7 +10,7 @@ import vm from 'node:vm';
 // 剥注释：共享的字符串感知实现（test/tools/js-text.mjs）。
 import { stripComments, stripExportBlocks } from './tools/js-text.mjs';
 // 刀3：样式族取文（8 个域模块 + 组装点，构建序拼接）——别再自己 readFileSync 单文件。
-import { styleText, panelText, scopeText } from './tools/src-scope.mjs';
+import { styleText, panelText, scopeText, clientText } from './tools/src-scope.mjs';
 // P-D S3b：窄键 `rotationIntervalDefault` 必须与设置 schema 的默认值**同源**（下面有判据）。
 import { DEFAULTS as SCHEMA_DEFAULTS, FPS_CAP_VALUES as SCHEMA_FPS_CAP_VALUES } from '../lib/settings-schema.js';
 // 分支级"改了 store 却没通知"的分析与审计工具**同源**（避免两份判据分叉）；
@@ -223,17 +223,17 @@ const fetchNow = (url, opts) => {
       // All carry contentrating "Everyone" so they stay visible under the
       // default Everyone filter.
       ...Array.from({ length: 30 }, (_, i) => ({
-        id: "w" + i, title: "Wall " + i, type: "video", playable: true, media: "/wallpaper-engine/media/w" + i, preview: null,
+        id: "w" + i, title: "Wall " + i, type: "video", playable: true, own: true, media: "/wallpaper-engine/media/w" + i, preview: null,
         contentrating: "Everyone",
       })),
       // schemeColor = 作者配色（宿主 inventory 的同一字段）：a 有值 ⇒ 画布兜底色必须落到
       // 根元素；b 是 WE 新建工程的默认值 0 0 0 ⇒ 视作"没填"，兜底色必须**不设**。
-      { id: "a", title: "Video A", type: "video", playable: true, media: "/wallpaper-engine/media/xyz", preview: null, contentrating: "Everyone", schemeColor: "rgb(18, 52, 86)" },
-      { id: "b", title: "Video B", type: "video", playable: true, media: "/wallpaper-engine/media/def", preview: null, contentrating: "Everyone", schemeColor: "rgb(0, 0, 0)" },
-      { id: "c", title: "Scene C", type: "scene", playable: false, media: null, preview: "/wallpaper-engine/preview/ccc", frameUrl: "/wallpaper-engine/scene-frame/ccc", contentrating: "Everyone" },
-      { id: "d", title: "Scene D (no frame)", type: "scene", playable: false, media: null, preview: null, frameUrl: null, contentrating: "Everyone" },
+      { id: "a", title: "Video A", type: "video", playable: true, own: true, media: "/wallpaper-engine/media/xyz", preview: null, contentrating: "Everyone", schemeColor: "rgb(18, 52, 86)" },
+      { id: "b", title: "Video B", type: "video", playable: true, own: true, media: "/wallpaper-engine/media/def", preview: null, contentrating: "Everyone", schemeColor: "rgb(0, 0, 0)" },
+      { id: "c", title: "Scene C", type: "scene", playable: false, own: true, media: null, preview: "/wallpaper-engine/preview/ccc", frameUrl: "/wallpaper-engine/scene-frame/ccc", contentrating: "Everyone" },
+      { id: "d", title: "Scene D (no frame)", type: "scene", playable: false, own: true, media: null, preview: null, frameUrl: null, contentrating: "Everyone" },
       // e is PG13 and must be excluded under the default Everyone filter.
-      { id: "e", title: "PG13 E", type: "web", playable: true, media: "/wallpaper-engine/media/pg", preview: null, contentrating: "PG13" },
+      { id: "e", title: "PG13 E", type: "web", playable: true, own: true, media: "/wallpaper-engine/media/pg", preview: null, contentrating: "PG13" },
     ],
   }),
   });
@@ -336,8 +336,39 @@ assert.ok(/setAttribute\("data-we-glass-page", "on"\)/.test(writeFace)
 assert.ok(glassCode.includes('body[data-we-sidebar-glass] :where([data-we-surface-runtime="content"])'),
   'sidebar content surfaces must follow both the sidebar switch and runtime ownership',
 );
-assert.ok(wallpaperBlock && code.includes('body[data-we-wallpaper][data-we-glass-page]:not([data-ds-dark-theme])'),
+assert.ok(wallpaperBlock && code.includes('html[data-theme="light"] body[data-we-wallpaper][data-we-glass-page]:not([data-ds-dark-theme])'),
   'the wallpaper-only let-through lives on <body> under the wallpaper gate; the light-scheme text boost follows the glass row (ADR-0016: glass off = native labels)');
+// #431：空窗补偿必须同时要求「html 已解析为 dark」与「body 深色标记缺席」。
+// 只留前一条 ⇒ 正常深色主题下也会把字刷成浅色（跟用户自定义字色打架）；
+// 只留后一条 ⇒ 又回到「用深色标记缺席反推浅色」那个病。两条都要，且作用域只到左栏座位。
+assert.ok(/html\[data-theme="dark"\][^{]*div:has\(> \[data-slot="sidebar"\]\)/.test(code),
+  '#431: the dark-marker window needs a left-sidebar-scoped label fallback (html resolved dark + body marker missing)');
+assert.ok(/html\[data-theme="light"\] body\[data-we-wallpaper\][^;]*html\[data-ds-theme-source="light"\] body\[data-we-wallpaper\]/.test(code)
+  && !/html:not\(\[data-theme="dark"\]\)/.test(code),
+  '#431: the light-scheme text boost must be gated on the RESOLVED html theme, not on the transient body marker');
+assert.ok(!/html\[data-theme="dark"\] body\[data-we-wallpaper\]\[data-we-glass-page\] div:has\(> \[data-slot="sidebar"\]\)/.test(code),
+  '#431 negative control: the fallback must stay gated on the MISSING body dark marker — dropping that clause makes it fight normal dark mode');
+// #431 同族纪律：`:not([data-ds-dark-theme])` 只能当 belt，不能单独当判据。
+// 主包页面级 —— 每一行带这个条件的选择器都必须在**同一行**写明 html 的显式主题证据
+// （data-theme / data-ds-theme-source / 两者都缺席时的回退）；单靠「深色标记缺席」就是
+// 原来那个病：空窗期把浅色判据命中，黑字压上深色壁纸。
+const mainNeg = code.split('\n').filter((l) => l.includes(':not([data-ds-dark-theme])'));
+assert.ok(mainNeg.length > 0 && mainNeg.every((l) => /html\[data-(theme|ds-theme-source)=|html:not\(\[data-theme\]/.test(l)),
+  '#431: every page-level "body lacks the dark marker" selector must prove the theme from <html> on the same line — '
+  + (mainNeg.find((l) => !/html\[data-(theme|ds-theme-source)=|html:not\(\[data-theme\]/.test(l)) || ''),
+);
+// 负对照：老的裸判据必须被这条判据抓到（否则规则只是看着好看）。
+assert.ok(!/^\s{2}body\[data-we-wallpaper\]\[data-we-glass-page\]:not\(\[data-ds-dark-theme\]\) \{$/m.test(code),
+  '#431 negative control: the old bare "body lacks the dark marker → light" selector must be gone from the page stylesheet');
+// 玻璃包唯一的例外：hover-preview 的白底（自带底板、配宿主浅色分支的深字，空窗期反而是对的）。
+// 例外必须只落在预览锚点上 —— 换别的面就等于把同一个病搬进玻璃包。
+const glassNeg = glassCode.split('\n').filter((l) => l.includes(':not([data-ds-dark-theme])'));
+assert.ok(glassNeg.length > 0 && glassNeg.every((l) => l.includes('data-changes-hover-preview') || l.includes('data-changes-preview-path')),
+  '#431: the only allowed bare negative inference is the hover-preview plate; got '
+  + (glassNeg.find((l) => !l.includes('data-changes-hover-preview') && !l.includes('data-changes-preview-path')) || '').slice(0, 160),
+);
+assert.ok(!/body:not\(\[data-ds-dark-theme\]\)\[data-we-glass-page\] \[data-slot="sidebar"\]/.test(glassCode),
+  '#431 negative control: the preview-only exemption must not swallow a sidebar-shaped rule');
 // 宿主清底保留双门控，但只匹配挂载点外壳；未知插件的同名类不得被命中。
 const clearGated = (suffix) => 'body[data-we-wallpaper][data-we-adapter="browser"]' + suffix;
 const hostFrame = ' > #root > [class*="_frame"]:not([data-we-surface-preserve])';
@@ -489,7 +520,7 @@ const readoutOfSlider = (row) => {
 // 「扩展」页签的三张卡现在来自三个 bundle：avatar（本 bundle 模块作用域注册）、fx、parallax。
 // 子包产物只在 loader 上注册自己那份 bundle，真正的注册动作发生在它们各自的 factory：
 // 它们用 require('dsh-plugin-wallpaper-engine') 取主 bundle 的**显式键集**
-// （src/host-bridge.js 的 HOST_BRIDGE_BINDINGS），再 registerExtensionModule / registerLayerHooks。
+// （src/core/host-bridge.js 的 HOST_BRIDGE_BINDINGS），再 registerExtensionModule / registerLayerHooks。
 // 所以这里必须在 apply(ctx) **之前**、同一个 vm 上下文里把两份产物求值掉，且 requireMock 要把
 // 主 bundle 的导出面交给它们 —— 否则页签只剩 avatar，:788 会红（这正是本判据要看见的形态）。
 // 求值顺序**故意反着来**（先 parallax 后 fx）：屏上顺序必须由 descriptor.order 决定，
@@ -934,6 +965,8 @@ setTimeout(async () => {
       localStorage.setItem('dsh-wallpaper-engine:qp-tab', 'appearance');
       localStorage.setItem('dsh-wallpaper-engine:qp-font-open', '1');
       localStorage.setItem('dsh-wallpaper-engine:qp-glass-detail', '1');
+      localStorage.setItem('dsh-wallpaper-engine:qp-glass-zones-open', '1');
+      localStorage.setItem('dsh-wallpaper-engine:qp-glass-zones-expand', '1');
       // 「全局 UI 配色」节：第三个折叠块，默认收起 ⇒ 侧栏台也播种展开，
       // 否则它的色板不进树、那几条断言会空转（"判据空转"比红更糟）。
       localStorage.setItem('dsh-wallpaper-engine:qp-ui-color-open', '1');
@@ -1031,7 +1064,9 @@ setTimeout(async () => {
     //    函数体）取出来，在受控的 `wePanelSectionsOf` / `localStorage` 桩下求值。判据与实现
     //    同源 —— 实现若回到恒 `PICKER_TABS`，① 立刻红（负对照 ④ 在同一个求值器上跑）。
     {
-      const srcRaw = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+      // 取文口径：客户端正文族（正文 + src/client/*.js）。PICKER_TABS / TAB_SECTION_OWNER 自
+      // 2026-11-28 起住 src/client/picker-tabs.js；按单文件读会让装置自检直接判红。
+      const srcRaw = clientText();
       const src = srcRaw.replace(/\r\n/g, '\n');
       const litOf = (needle, re) => {
         const m = src.match(re);
@@ -1141,9 +1176,9 @@ setTimeout(async () => {
     // ── 「扩展」页签（第六个）：一个**模块容器** —— 表里没模块时只画空态 ──
     //    它的价值在"容器还在、模块真的按注册表上架、且没跟别的页签串内容"：后续功能都只往
     //    src/panel-tabs.js 的 extensionModules() 里加一项，页签本身不该再改。
-    //    现有五项（P-A 起由注册表按 order 排）：零号 = 桌宠联动（pet-link 子包，order:0 排第一）、
+    //    现有六项（P-A 起由注册表按 order 排）：零号 = 桌宠联动（pet-link 子包，order:0 排第一）、
     //    一号 = 自定义会话头像，二号 = 点击效果与拖尾效果，三号 = 3D 效果，
-    //    四号 = 性能监控（#263 重做版，五张卡共用本块）。
+    //    四号 = 性能监控（#263 重做版），五号 = 助手回复气泡（#456，六张卡共用本块）。
     {
       setTab('extensions');
       const extTree = renderPicker();
@@ -1154,7 +1189,7 @@ setTimeout(async () => {
       for (const anchorText of ['扩展模块', '桌宠联动', '启用桌宠联动',
         '自定义会话头像', '启用自定义会话头像',
         '点击效果与拖尾效果', '启用点击与拖尾效果', '3D 效果', '启用 3D 效果',
-        '性能监控', '启用性能监控']) {
+        '性能监控', '启用性能监控', '助手回复气泡']) {
         assert.ok(extText.includes(anchorText), '「扩展」页签必须包含「' + anchorText + '」');
       }
       // 模块槽位的类名必须真的在树上（CSS 段与渲染器对不上是肉眼可见的回归）。
@@ -1162,17 +1197,17 @@ setTimeout(async () => {
         '「扩展」页签必须画出模块容器 we-ext 与模块卡 we-ext__module');
       // 注册表**非空** ⇒ 空态不该再画（两者是互斥形态，留着会让用户以为没装上）。
       assert.ok(!extText.includes('还没有可用的扩展模块'), '注册表非空时不得再画空态');
-      // 五条注册表项 ⇒ 恰好五张模块卡（漏一个模块、或把别的东西当模块画进去都会现形）。
-      assert.equal((extText.match(/"we-ext__module"/g) || []).length, 5,
-        '注册表里五项 ⇒ 「扩展」页签必须画出五张模块卡');
+      // 六条注册表项 ⇒ 恰好六张模块卡（漏一个模块、或把别的东西当模块画进去都会现形）。
+      assert.equal((extText.match(/"we-ext__module"/g) || []).length, 6,
+        '注册表里六项 ⇒ 「扩展」页签必须画出六张模块卡');
       // **顺序即屏上顺序**（P-A 起由 descriptor.order 决定）：零号 pet-link（order:0）排第一，
       // 之后 avatar=1 / fx=2 / parallax=3 / perf=4。卡标题在渲染树里的首次出现下标必须严格递增 ——
       // 只判"都在"会让"新模块被排到末尾 / order 写丢"这类回归悄悄通过。
       {
-        const order = ['桌宠联动', '自定义会话头像', '点击效果与拖尾效果', '3D 效果', '性能监控']
+        const order = ['桌宠联动', '自定义会话头像', '点击效果与拖尾效果', '3D 效果', '性能监控', '助手回复气泡']
           .map((t) => extText.indexOf('"' + t + '"'));
         assert.ok(order.every((i) => i >= 0) && order.every((i, k) => k === 0 || i > order[k - 1]),
-          '五张模块卡必须按 order 排列（pet-link 第一、头像第二、性能监控最后）：' + JSON.stringify(order));
+          '六张模块卡必须按 order 排列（pet-link 第一、头像第二、助手回复气泡最后）：' + JSON.stringify(order));
       }
       //  用户口径：扩展模块的出厂开关**全部默认关、按需开启** ⇒ 各模块的
       // 参数控件默认一律不画，否则会给人"关着也生效"的错觉；同时钉住默认值没被误改成 true。
@@ -1185,6 +1220,8 @@ setTimeout(async () => {
       // 说明文案里本来就写着「界面帧率」⇒ 只能认读数容器的类名（开了才画）。
       assert.ok(!extText.includes('"we-perf"'),
         '四号模块（性能监控）总开关关闭时不得画出任何读数');
+      assert.ok(!extText.includes('背景雾化'),
+        '五号模块（助手回复气泡）总开关默认关 ⇒ 不得画出雾化滑杆');
       // ── 一号模块（自定义会话头像）：默认关 ⇒ 只画总开关 + 说明；开了才长两方各一行
       //    （头像 + 昵称）与两个滑块 ──
       //    装饰本体（往宿主的消息行里补头像节点）在无头环境看不见 ⇒ 岛这一侧的判据盯
@@ -1234,7 +1271,9 @@ setTimeout(async () => {
       // 头像与立绘共用同一条腿 —— 文案里的 `{what}` 由调用点给），并要求请求走 `parse: "always"`
       //（否则非 2xx 的信封读不到，永远只剩裸状态码）。
       {
-        const clientSrcForAvatar = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+        // 取文口径：客户端正文族（正文 + src/client/*.js 助手模块）。头像裁切与立绘上传自
+        // 2026-11-28 起住 src/client/handlers/image-assets.js；按单文件读会让"调用点走同一腿"这条判据恒假。
+        const clientSrcForAvatar = clientText();
         assert.ok(/function assetRouteFailure\(res, what\)/.test(clientSrcForAvatar)
           && /res\.status === 404 \|\| res\.status === 405/.test(clientSrcForAvatar)
           && clientSrcForAvatar.includes('宿主里没有{what}路由：重启 DSH 后再试')
@@ -1630,42 +1669,37 @@ setTimeout(async () => {
     //    qp-tab=appearance + 两块折叠块展开）钉高级行为（独立配置往返 / 胶囊 / 触发条 /
     //    字体开关）。两边的 handler 是同一份模块级实现，bodyEl 属性断言与哪棵树无关。
     setTab('appearance');
+    // 默认子页签为「主题与配色」：主题模式 + 全局 UI 配色（6 色板 + 光标色）+ 思考态动图直接展开可见
+    const setAppearanceSubTab = (sub) => {
+      localStorage.setItem('dsh-wallpaper-engine:picker-appearance-subtab', sub);
+      localStorage.setItem('dsh-wallpaper-engine:qp-appearance-subtab', sub);
+    };
+    setAppearanceSubTab('theme');
     tree = renderPicker();   // eslint-disable-line require-atomic-updates -- 顺序 await 的判据；tree 无并发读写
     treeText = JSON.stringify(tree);
     assert.ok(treeText.includes('"we-tabs__tab we-tabs__tab--active"'), 'appearance tab active:');
-    // ── 「全局 UI 配色」节（用户口径）：配色**迁出「主题」节**、成为独立大项。
-    //    ⚠️ **二次修订**：设置页改为一律**默认展开**（用户口径「设置页则是全部
-    //    开启但也支持隐藏」）⇒ 这里不再"播种展开"，而是**直接判默认就是展开的**：
-    //    没表过态的用户打开设置页就该看见色板（这正是"全部开启"的字面含义）。
-    assert.ok(treeText.includes('全局 UI 配色'),
-      '设置页外观必须画「全局 UI 配色」节头');
+    assert.ok(treeText.includes('主题与配色') && treeText.includes('液态玻璃与圆角')
+      && treeText.includes('字体与排版') && treeText.includes('Beta 实验室'),
+      '1:1 Prismux 4 分段外观子页签栏必须在场');
+    assert.ok(treeText.includes('全局 UI 配色'), '设置页外观「主题与配色」必须画「全局 UI 配色」卡');
     assert.equal((treeText.match(/"aria-label":"全局配色 /g) || []).length, 6,
-      '设置页默认展开 ⇒ 「全局配色」6 个色板必须直接进树（不必先播种）');
-    // 展开态由**节头自身的 aria-expanded** 承载（折叠门是"点得动"的构件，不是隐藏开关）。
-    assert.ok(/"aria-expanded":"true"[^}]*\}[^]{0,400}?全局 UI 配色/.test(treeText)
-      || /全局 UI 配色[\s\S]{0,400}?"aria-expanded":"true"/.test(treeText),
-      '「全局 UI 配色」节头必须报 aria-expanded=true（默认展开）');
-    // 原「输入光标」节已撤销，它唯一那行（光标颜色）并入本节 ⇒ 仍在、仍可调。
-    // ⚠️ 两个细节：① 正则以 `#hex` 收尾 —— 这一行还有个「自动」按钮（aria-label
-    //    「光标颜色 自动」），只写前缀会把它一起数进来；② 必须带 `i` —— 色板里有大写
-    //    十六进制（#67DCE7 / #DD8FAC / #F1717F），不区分大小写才数得全 6 个。
+      '分段「主题与配色」下 ⇒ 「全局配色」6 个色板直接进树（零冗余折叠条）');
     assert.equal((treeText.match(/"aria-label":"光标颜色 #[0-9a-f]{6}"/gi) || []).length, 6,
       '光标颜色预设应有 6 个色板（原「输入光标」节的内容并入本节点亮）');
     assert.ok(treeText.includes('"aria-label":"光标颜色 自动"'),
       '光标颜色的「自动」键仍在（= 跟随 dsh 原生，并入后不该消失）');
-    assert.ok(treeText.includes('输入框光标看不清时换个颜色（与上面的总开关无关，始终可调）'),
+    assert.ok(treeText.includes('自定义输入框光标颜色'),
       '光标颜色仍在（并入后不该消失）');
-    // ── 反向：显式收起过（localStorage 里是 "0"）⇒ 必须尊重用户选择，色板不进树 ──
-    //    ⚠️ 这条是"改默认值不许覆盖用户选择"的唯一防线：存储语义必须是"只在用户真的点过时
-    //    才写值；读到 0 一定是主动收起"。缺了它，改默认值会把所有老用户的选择悄悄抹掉。
-    localStorage.setItem('dsh-wallpaper-engine:picker-ui-color-open', '0');
+    // ── Beta 实验室子页签：验证主题基底严格门控在 Beta 内圆角玻璃开启之后 ──
+    setAppearanceSubTab('beta');
     tree = renderPicker();
     treeText = JSON.stringify(tree);
-    assert.equal((treeText.match(/"aria-label":"全局配色 /g) || []).length, 0,
-      '★ 用户显式收起过（存的是 "0"）⇒ 色板不许进树（默认值不得覆盖用户选择）');
-    assert.ok(treeText.includes('全局 UI 配色'),
-      '收起态下节头仍必须在（它是重新展开的唯一入口）');
-    localStorage.removeItem('dsh-wallpaper-engine:picker-ui-color-open');
+    assert.ok(treeText.includes('启用 Prismux 内圆角玻璃（Beta）'), 'Beta 子页签必须有内圆角玻璃主开关');
+    assert.ok(treeText.includes('需先开启内圆角'), 'Beta 关闭时主题基底卡必须显示锁定门控状态');
+    assert.equal(bodyEl.attributes['data-we-theme-base'], undefined,
+      'Beta 内圆角关闭时 body 绝不得挂 data-we-theme-base（避免无挖孔内圆角时基底诡异）');
+    // ── 切换至「液态玻璃与圆角」子页签：验证玻璃颜色 / 分主题 / 区域玻璃 / 侧栏圆角 ──
+    setAppearanceSubTab('glass');
     tree = renderPicker();
     treeText = JSON.stringify(tree);
     assert.equal((treeText.match(/"aria-label":"玻璃颜色 /g) || []).length, 6, '玻璃颜色预设应有 6 个色板');
@@ -1726,87 +1760,60 @@ setTimeout(async () => {
     treeText = JSON.stringify(tree);
     assert.ok(swatchActive(findGlassSwatch(tree, '玻璃颜色 #ffffff')), '复原：浅色那行回白釉');
     assert.ok(treeText.includes('玻璃透明度'), 'glass transparency slider row present:');
-    assert.ok(treeText.includes('"侧栏液态玻璃"'), 'sidebar-glass master switch present:');
-    // ── 跟随全局（sidebarFollowGlobal，默认开；现场口径："我需要侧栏玻璃也跟随全局"）──
-    //    合并 #132 后旋钮住在「侧栏玻璃·独立配置」下 ⇒ 跟随开着时收起的是那个开关本身：
-    //    画出来又不生效的旋钮正是要防的（WIP 原口径）。内容面与跟随无关 ⇒ 独立配置照旧在场。
-    const followSwitch = findCtlInput(tree, '侧栏玻璃跟随全局');
-    assert.ok(followSwitch, 'follow-global switch present:');
+    // ── 新版 1:1 Prismux 工作台分区独立玻璃（三态分档：关闭 / 跟随 / 自定义）──
+    const clickZoneMode = (root, zoneTitle, modeLabel) => {
+      let card = null;
+      (function walk(node) {
+        if (card || !node || typeof node !== 'object') return;
+        if (Array.isArray(node)) { node.forEach(walk); return; }
+        const cls = typeof node.props?.className === 'string' ? node.props.className : '';
+        if (cls.includes('we-pmx-zone-card') && JSON.stringify(node).includes(zoneTitle)) { card = node; return; }
+        if (Array.isArray(node.children)) node.children.forEach(walk);
+      })(root);
+      assert.ok(card, '找得到工作台分区卡「' + zoneTitle + '」');
+      let hit = null;
+      (function findBtn(node) {
+        if (hit || !node || typeof node !== 'object') return;
+        if (Array.isArray(node)) { node.forEach(findBtn); return; }
+        if (node.type === 'button' && JSON.stringify(node).includes('"' + modeLabel + '"')) { hit = node; return; }
+        if (Array.isArray(node.children)) node.children.forEach(findBtn);
+      })(card);
+      assert.ok(hit, '分区卡「' + zoneTitle + '」找得到「' + modeLabel + '」按钮');
+      hit.props.onClick();
+    };
+    assert.ok(treeText.includes('右侧栏'), '右侧栏三态分区卡在场:');
+    assert.ok(treeText.includes('内容面（文件 / 编辑器 / 终端）'), '内容面三态分区卡在场:');
     assert.equal(bodyEl.attributes['data-we-sidebar-follow'], 'on', '默认跟随 ⇒ body 上有跟随属性');
-    // ── 迁移负断言（真迁移的"设置页那一侧"）：**玻璃**高级行搬进侧栏折叠块后，设置页
-    //    一个都不许再画 —— 两个方向都钉：这里判"设置页没有"，renderSidePane 那侧判"侧栏有"。
-    //    ⚠️ **字体节是例外**（三次修订，用户口径"两边都有"）：它在设置页也在。
-    //     **二次修订**后设置页**默认展开** ⇒ 「字体自定义」开关直接进树；
-    //    "它是一道折叠门（可收起）"这件事由下面的 aria-expanded 与翻转用例承担，
-    //    不再靠"默认收起所以看不见"来表达。 ──
-    assert.equal(findCtlInput(tree, '侧栏玻璃·独立配置'), null, '设置页不画「侧栏玻璃·独立配置」（已迁侧栏折叠块）');
-    // ⚠️ **内容面是这一族的例外**（用户口径："侧边栏阅读文件页面的背景底色的设置被删除了，
-    //    需要找回"）：它此前也只在侧栏「详细玻璃调节」展开时才可达 ⇒ 设置页与侧栏收起态
-    //    **两条路都够不着**，观感就是"设置没了"。这一面看的是正文（阅读文件页 / 编辑器 /
-    //    终端），调整期望远高于其余独立配置 ⇒ 从折叠块里提出来、**两档都画**
-    //    （仍在节的 `open` 门内，节收起时随节收起）。
-    assert.ok(findCtlInput(tree, '内容面玻璃·独立配置'),
-      '设置页必须画「内容面玻璃·独立配置」（阅读页底色 / 透明度的唯一入口，用户要求找回）');
-    assert.equal(findSliderRow(tree, '侧栏模糊'), null, '设置页不画「侧栏模糊」（精确标签，防 tooltip 骗过）');
-    assert.equal((JSON.stringify(tree).match(/"aria-label":"侧栏玻璃颜色 /g) || []).length, 0,
-      '设置页不画侧栏玻璃颜色色板（已迁侧栏折叠块）');
+    assert.equal(findSliderRow(tree, '侧栏模糊'), null, '右侧栏处于跟随态时不画「侧栏模糊」');
+    assert.equal(findSliderRow(tree, '侧栏透明度'), null, '右侧栏处于跟随态时不画「侧栏透明度」');
+    assert.equal(findSliderRow(tree, '内容面透明度'), null, '内容面处于跟随态时不画「内容面透明度」');
+    // ── 切换至「字体与排版」子页签验证精简扁平后的字体排版结构 ──
+    setAppearanceSubTab('typography');
+    tree = renderPicker();
+    treeText = JSON.stringify(tree);
+    assert.ok(treeText.includes('字体与可读性') && treeText.includes('文字颜色'),
+      '设置页「字体与排版」子页签必须画核心两卡（字体与可读性 / 文字颜色）');
+    assert.ok(treeText.includes('默认字体') && treeText.includes('等宽与终端') && treeText.includes('正文实时预览'),
+      '设置页「字体与排版」子页签必须画默认字体 / 等宽与终端 / 实时样本预览');
     assert.ok(findCtlInput(tree, '字体自定义') !== null,
-      '★ 设置页字体节**默认展开**（二次修订：设置页全部开启）⇒ 「字体自定义」开关直接进树');
-    assert.ok(JSON.stringify(tree).includes('全局字体'),
-      '设置页必须画「全局字体」节头（两档都画 —— 它也是收起的入口）');
-    // ── 切侧栏渲染台（外观页 · 字体节与详细玻璃都展开）：从这里起高级行断言。 ──
+      '设置页「字体与排版」子页签顶部总控必须包含「字体自定义」开关');
+    // 切回「液态玻璃与圆角」子页签，继续侧栏渲染台的区域玻璃三态分档与量程断言
+    setAppearanceSubTab('glass');
     tree = renderSidePane();
-    JSON.stringify(tree);
-    assert.ok(findCtlInput(tree, '内容面玻璃·独立配置'), '内容面独立配置不受跟随开关影响:');
-    // 关掉跟随 ⇒ 侧栏「独立配置」出现（能力没丢），body 属性随之摘掉。
-    followSwitch.props.onChange({ target: { checked: false } });
-    assert.equal(bodyEl.attributes['data-we-sidebar-follow'], undefined,
-      '关掉跟随必须摘掉 body 属性（否则侧栏的釉仍取共享那一份）');
+    // 右侧栏切到「关闭」⇒ 摘掉 data-we-sidebar-glass；切回「自定义」⇒ 挂回 data-we-sidebar-glass、摘掉 data-we-sidebar-follow 且滑块量程 = 60px / 100%
+    clickZoneMode(tree, '右侧栏', '关闭');
+    assert.equal(bodyEl.attributes['data-we-sidebar-glass'], undefined, '右侧栏选关闭 ⇒ 摘掉 data-we-sidebar-glass');
     tree = renderSidePane();
-    JSON.stringify(tree);
-    assert.ok(findCtlInput(tree, '侧栏玻璃·独立配置'), '关掉跟随 ⇒ 侧栏「独立配置」出现:');
-    // ⚠️ 基线交付给下面 #132 的判据主体：跟随关着 ⇒ 它的开关流/量程/退役判据照原样跑。
-    // ⚠️ 本批：侧栏家族与内容面的滑块挂在**各自的「独立配置」**下面 ——
-    //    登记表那四个子面一直是这个口径（参数只在独立配置打开后才出现），而这两个既有面
-    //    原先**没有开关**、滑块是**死的**；补上入口后行为与那四个统一。
-    //    判据用 `findSliderRow`（**精确标签**）而不是 `treeText.includes` —— 后者会被别处的
-    //    tooltip 文本骗过：雾化那条 tooltip 里就写着「侧栏有自己的「侧栏模糊」」，实测骗过一次。
-    assert.ok(findCtlInput(tree, '侧栏玻璃·独立配置'), 'sidebar independent-config switch present:');
-    assert.ok(findCtlInput(tree, '内容面玻璃·独立配置'), 'content independent-config switch present:');
-    assert.equal(findSliderRow(tree, '侧栏模糊'), null, '独立配置关着时不该画「侧栏模糊」');
-    assert.equal(findSliderRow(tree, '侧栏透明度'), null, '独立配置关着时不该画「侧栏透明度」');
-    assert.equal(findSliderRow(tree, '内容面透明度'), null, '内容面独立配置关着时不该画「内容面透明度」');
-    // The three detail knobs (侧栏模糊 / 侧栏透明度 / 侧栏玻璃颜色) are
-    // conditional on the 侧栏液态玻璃 master switch: off → hidden, on →
-    // restored, in the SAME render pass (the toggle re-emits synchronously).
-    const sidebarSwitch = findCtlInput(tree, '"侧栏液态玻璃"');  // 带引号精确匹配：新标签「左侧栏液态玻璃」是它的超串
-    assert.ok(sidebarSwitch, '侧栏液态玻璃主开关缺失 ⇒ 下面三条断言零覆盖');
-    if (sidebarSwitch) {
-      sidebarSwitch.props.onChange({ target: { checked: false } });
-      assert.equal(bodyEl.attributes['data-we-sidebar-glass'], undefined, 'sidebar master off must restore native surfaces');
-      tree = renderSidePane();
-      assert.ok(JSON.stringify(tree).includes('"侧栏液态玻璃"'), 'switch itself stays visible when off:');
-      assert.ok(!JSON.stringify(tree).includes('侧栏玻璃·独立配置'), 'master off also hides the independent switch:');
-      sidebarSwitch.props.onChange({ target: { checked: true } });
-      assert.equal(bodyEl.attributes['data-we-sidebar-glass'], 'on', 'sidebar master on must re-arm sidebar surfaces');
-      tree = renderSidePane();
-      assert.ok(findCtlInput(tree, '侧栏玻璃·独立配置'), 'master on restores the independent switch:');
-    }
-    // 打开「侧栏玻璃·独立配置」⇒ 它自己的三个滑块出现，且量程与 KINDS 一致。
-    // R4 量纲统一：侧栏家族的量程从 0–200 收到**规范刻度**
-    //（模糊 0–60 px 与全局雾化同刻度；透明度 0–100 %）。这里钉住"面板与规范刻度一致"。
-    findCtlInput(tree, '侧栏玻璃·独立配置').props.onChange({ target: { checked: true } });
+    assert.equal(findSliderRow(tree, '侧栏模糊'), null, '右侧栏关闭时不画滑块');
+    clickZoneMode(tree, '右侧栏', '自定义');
+    assert.equal(bodyEl.attributes['data-we-sidebar-glass'], 'on', '右侧栏选自定义 ⇒ 挂回 data-we-sidebar-glass');
+    assert.equal(bodyEl.attributes['data-we-sidebar-follow'], undefined, '右侧栏选自定义 ⇒ 摘掉 data-we-sidebar-follow');
     tree = renderSidePane();
     assert.equal(sliderMax(findSliderRow(tree, '侧栏模糊')), '60', '侧栏模糊上限必须是 60px（与全局雾化同刻度，R4）');
     assert.equal(sliderMax(findSliderRow(tree, '侧栏透明度')), '100', '侧栏透明度上限必须是 100（规范刻度，R4）');
     assert.equal((JSON.stringify(tree).match(/"aria-label":"侧栏玻璃颜色 /g) || []).length, 6, '侧栏玻璃颜色预设应有 6 个色板');
     assert.ok(JSON.stringify(tree).includes('自定义侧栏玻璃颜色'), 'sidebar glass color custom input present:');
     // ── §11 A2-F2：侧栏档那个**单**色板固定写浅色那一半 ────────────────────────────
-    //    侧栏的玻璃色变量只消费浅色半（glass.js（现 packages/glass）/ effects.js 的 sidebar 分支都取
-    //    `glassColorOf(sel,"light")` —— 侧栏没有 `data-ds-dark-theme` 孪生，有意不分深浅）。
-    //    所以侧栏面板①只画一行、②显示与写入都是**浅色半**，不是"当前配色那一侧"：否则深色
-    //    主题下用户点一下改的是他在这块面板上看不到的那个值（面板还不许自己采样主题）。
-    //    断言用"两半不同"的状态来钉：浅色=白釉、深色=玫瑰粉 ⇒ 显示哪一半、点一下改哪一半都无处可藏。
     setTab('appearance');
     let sepTree = renderPicker();
     findCtlInput(sepTree, '深色单独设置').props.onChange({ target: { checked: true } });
@@ -1830,64 +1837,45 @@ setTimeout(async () => {
       'A2-F2：侧栏档点一个颜色 ⇒ 浅色半跟着变');
     assert.ok(swatchActive(findGlassSwatch(sepTree, '玻璃颜色 · 深色 #DD8FAC')),
       'A2-F2：侧栏档点色**不得**碰深色半（写当前配色那一侧的实现会在这里红）');
-    // 结构半边：旧实现是按主题选一侧（`singleGlassOnDark = sidebarSurface && panelThemeIsDark()`）。
-    // 挂载台里 `document.body` 没有能力齐全的 hasAttribute ⇒ 只靠上面的行为断言抓不到"条件选侧"
-    // 那一种回退，所以再钉一条源码判据 + 一条证明该判据真能抓到的负对照。
     const glassPanelSrc = readFileSync(new URL('../packages/glass/src/glass-panel.js', import.meta.url), 'utf8')
       + '\n' + readFileSync(new URL('../packages/glass/src/glass-presets-panel.js', import.meta.url), 'utf8');
-    // 只判**代码**：注释里正好写着"panelThemeIsDark 已随之删除"这句（第一版被自己的注释判红）。
-    // 剥注释走共享的**字符串感知**实现（`test/tools/js-text.mjs`）—— 手写"块注释一条正则 +
-    // 行注释一条正则"不认字符串与行注释，注释里出现那两个字符就会静默吃掉中间的真实代码，
-    // 而判据照样报绿（`verify-module-layout` ⑦ 专抓这个，别在这里再写一遍）。
     const glassPanelCode = stripComments(glassPanelSrc);
     const themeSampler = /panelThemeIsDark|singleGlassOnDark/;
     assert.ok(themeSampler.test('const singleGlassOnDark = sidebarSurface && panelThemeIsDark();'),
       '负对照：被删掉的"按主题选侧"实现确实会命中下面这条源码判据');
     assert.ok(!themeSampler.test(glassPanelCode),
       'A2-F2：面板不许自己采样主题来决定写哪一侧（侧栏那一行固定写浅色半）');
-    // 复原出厂：关开关（深色半收敛到浅色）+ 浅色半回白釉，别把状态留给后面的判据。
+    // 复原出厂：关开关（深色半收敛到浅色）+ 浅色半回白釉
     sepTree = renderPicker();
     findCtlInput(sepTree, '深色单独设置').props.onChange({ target: { checked: false } });
     sepTree = renderPicker();
     findGlassSwatch(sepTree, '玻璃颜色 #ffffff').props.onClick();
     tree = renderSidePane();
-    JSON.stringify(tree);
     assert.ok(swatchActive(findGlassSwatch(tree, '玻璃颜色 #ffffff')), 'A2-F2 复原：侧栏档回白釉');
-    // 内容面同样：它的开关打开后才画透明度 / 底色两行。
-    findCtlInput(tree, '内容面玻璃·独立配置').props.onChange({ target: { checked: true } });
+    // 内容面选「自定义」⇒ 画透明度 / 底色两行且量程 100%
+    clickZoneMode(tree, '内容面（文件 / 编辑器 / 终端）', '自定义');
     tree = renderSidePane();
-    JSON.stringify(tree);
     assert.equal(sliderMax(findSliderRow(tree, '内容面透明度')), '100', '内容面透明度上限必须是 100（规范刻度，R4）');
-    // §10.27 + v1.3.0 追版：新增的「思考触发条玻璃·独立配置」—— 打开后才画它自己的两项，量程同样
-    // 钉在规范刻度上（这正是"拖过 60 跳回 20"那次事故的两侧之一：**面板量程**那一侧）。
-    // ⚠️ 这一面**挂在「思考块液态玻璃」三挡的「液态玻璃」挡**门下（登记表 `master`）：
-    //    非"液态玻璃"挡时它一行都不画（画了就是"画出来又不生效"的死旋钮 ⇒ 本仓专门防这一类），
-    //    所以各挡都钉 —— 关/原生 ⇒ 找不到；液态玻璃 ⇒ 出现且量程正确。
-    // 三挡分段的替身驱动：找「思考块液态玻璃」那一行（we-picker__ctl），点其中目标挡位的按钮。
+    // 对话正文三挡分段（「关闭 / 液态玻璃 / 原生」）往返 + 表格可读底 + 思考条（master 门）
     const clickThinkGear = (root, label) => {
       let row = null;
       (function walk(node) {
         if (row || !node || typeof node !== 'object') return;
         if (Array.isArray(node)) { node.forEach(walk); return; }
-        const cls = typeof node.props?.className === 'string' ? node.props.className : '';
-        if (cls.includes('we-picker__ctl') && JSON.stringify(node).includes('思考块液态玻璃')) { row = node; return; }
+        if (node.props?.role === 'group' && node.props?.['aria-label'] === '对话正文') { row = node; return; }
         if (Array.isArray(node.children)) node.children.forEach(walk);
       })(root);
-      assert.ok(row, '找得到「思考块液态玻璃」三挡行');
+      assert.ok(row, '找得到「对话正文」三挡行');
       let hit = null;
       (function findBtn(node) {
         if (hit || !node || typeof node !== 'object') return;
         if (Array.isArray(node)) { node.forEach(findBtn); return; }
-        // JSON 包含式而非 children 严格相等：weT 在替身里不保证恒等（词表/回退都可能改写文案），
-        // 按钮级 JSON 含目标挡名即可 —— 行级 hint 不在按钮子树里，三挡按钮互不包含彼此的挡名。
-        if (node.type === 'button' && JSON.stringify(node).includes(label)) { hit = node; return; }
+        if (node.type === 'button' && JSON.stringify(node).includes('"' + label + '"')) { hit = node; return; }
         if (Array.isArray(node.children)) node.children.forEach(findBtn);
       })(row);
       assert.ok(hit, '三挡分段里找得到「' + label + '」按钮');
       hit.props.onClick();
     };
-    assert.equal(findCtlInput(tree, '思考触发条玻璃·独立配置'), null,
-      '思考玻璃非"液态玻璃"挡时「思考触发条玻璃·独立配置」不该画（master 门）');
     assert.equal(findCtlInput(tree, '表格可读底'), null, '关挡 ⇒ 表格开关收起');
     clickThinkGear(tree, '液态玻璃');
     tree = renderSidePane();
@@ -1903,77 +1891,50 @@ setTimeout(async () => {
     assert.equal(bodyEl.attributes['data-we-thinking-glass'], 'on', '思考块保持液态玻璃');
     tree = renderSidePane();
     assert.equal(findCtlInput(tree, '表格可读底').props.checked, false);
-    findCtlInput(tree, '思考触发条玻璃·独立配置').props.onChange({ target: { checked: true } });
-    tree = renderSidePane();
-    assert.equal(sliderMax(findSliderRow(tree, '思考触发条玻璃·玻璃透明度')), '100',
-      '思考触发条透明度上限必须是 100（规范刻度）');
-    assert.equal(sliderMax(findSliderRow(tree, '思考触发条玻璃·雾化')), '60',
-      '思考触发条雾化上限必须是 60px（与全局雾化同刻度）');
-    // 原生挡：赢过玻璃挡 —— native 门挂上、玻璃门摘下（互斥在 effects.js 门控层），
-    // 触发条独立配置与胶囊两行整组收起（它们的 CSS 门此时不挂 ⇒ 画了就是死旋钮）。
+    // 选原生挡：赢过玻璃挡，表格开关收起
     clickThinkGear(tree, '原生');
     tree = renderSidePane();
     assert.equal(bodyEl.attributes['data-we-thinking-native'], 'on', '选原生挡 ⇒ 原生门挂上');
     assert.equal(bodyEl.attributes['data-we-thinking-glass'], undefined, '选原生挡 ⇒ 玻璃门摘下（互斥）');
     assert.equal(findCtlInput(tree, '表格可读底'), null, '原生挡 ⇒ 表格开关收起');
     assert.equal(bodyEl.attributes['data-we-table-readability'], undefined);
-    assert.equal(findCtlInput(tree, '思考触发条玻璃·独立配置'), null, '原生挡 ⇒ 触发条独立配置行收起');
-    assert.equal(findSliderRow(tree, '胶囊雾化'), null, '原生挡 ⇒ 胶囊雾化行收起（死旋钮防线）');
     clickThinkGear(tree, '液态玻璃');
     tree = renderSidePane();
     assert.equal(findCtlInput(tree, '表格可读底').props.checked, false, '切回液态玻璃仍记住表格偏好');
     findCtlInput(tree, '表格可读底').props.onChange({ target: { checked: true } });
     assert.equal(bodyEl.attributes['data-we-table-readability'], 'on', '重新开启 ⇒ 可读底恢复');
-    // 收尾：关挡 ⇒ 两个门控属性都摘下 —— 三挡往返钉住，不留"关着还挂门"的缺口。
-    clickThinkGear(tree, '关');
+    // 收尾：关挡 ⇒ 两个门控属性都摘下
+    clickThinkGear(tree, '关闭');
     tree = renderSidePane();
     treeText = JSON.stringify(tree);
     assert.equal(bodyEl.attributes['data-we-thinking-glass'], undefined, '关挡 ⇒ 玻璃门摘下');
     assert.equal(bodyEl.attributes['data-we-thinking-native'], undefined, '关挡 ⇒ 原生门摘下');
-    assert.equal(findCtlInput(tree, '思考触发条玻璃·独立配置'), null, '关挡 ⇒ 该行收起');
-    // ⚠️ 全局「玻璃透明度」的量程必须与 KINDS 一致（100）。这一条是为一个**真实事故**补的：
-    //    处理器里手写的钳制漏改时，面板量程是 100 而钳制是 0–60，`clampNum` 又"越界即回落默认值"
-    //    ⇒ 拖过 60 就跳回 20（用户实测"最多只能拉到 20%"）。面板量程 + 处理器取值域**两边都要钉**，
-    //    加上第 ⑦ 组钉住 KINDS 本身，三者同源才闭环。
     assert.equal(sliderMax(findSliderRow(tree, '玻璃透明度')), '100', '玻璃透明度上限必须是 100（与 KINDS 同源）');
-    // 本批：「设置窗口液态玻璃」这个 master 开关**已退役** ——
-    // 它的功能由「设置窗口玻璃·独立配置」接管（行为与开启时逐位一致）。这里两头都钉：
-    // 退役的开关**不许**再出现，接管的那个独立配置**必须**在。
     assert.ok(!treeText.includes('设置窗口液态玻璃'), 'retired「设置窗口液态玻璃」switch must be gone:');
-    assert.ok(treeText.includes('设置窗口玻璃·独立配置'), 'the child independent switch takes over:');
-    assert.ok(treeText.includes('整个设置窗口'), 'window glass hint stays (now on the child switch):');
-
-    // 收尾：跟随开回默认态 ⇒ 「独立配置」又收起、属性回来（完整往返双向钉住）。
-    followSwitch.props.onChange({ target: { checked: true } });
-    assert.equal(bodyEl.attributes['data-we-sidebar-follow'], 'on', '重新打开跟随 ⇒ 属性回来');
+    // 收尾：右侧栏与内容面恢复「跟随」⇒ data-we-sidebar-follow 回来、自定义滑块收起
+    clickZoneMode(tree, '右侧栏', '跟随');
+    clickZoneMode(tree, '内容面（文件 / 编辑器 / 终端）', '跟随');
+    assert.equal(bodyEl.attributes['data-we-sidebar-follow'], 'on', '重新切回跟随 ⇒ 属性回来');
     tree = renderSidePane();
-    JSON.stringify(tree);
-    assert.equal(findCtlInput(tree, '侧栏玻璃·独立配置'), null, '重新打开跟随 ⇒ 「独立配置」又收起');
+    assert.equal(findSliderRow(tree, '侧栏模糊'), null, '重新切回跟随 ⇒ 侧栏滑块收起');
+    assert.equal(findSliderRow(tree, '内容面透明度'), null, '重新切回跟随 ⇒ 内容面滑块收起');
 
-    // ── 「字体」已并入「外观」：老的 localStorage 页签值必须迁移过去（不能把用户
-    //    甩回「壁纸」）。⚠️ 三次修订后**两档都画字体节**（用户口径"两边都有"）；
-    //    **二次修订**后设置页**默认展开** ⇒ 字体开关直接在树里。──
+    // ── 「字体」已并入「外观」：老的 localStorage 页签值必须迁移过去（不能把用户甩回「壁纸」）。──
     setTab('font');
+    setAppearanceSubTab('glass');
     tree = renderPicker();
     treeText = JSON.stringify(tree);
     assert.ok(treeText.includes('玻璃透明度'),
       'legacy "font" tab value must migrate to 外观 (its own rows must be on screen)');
-    assert.ok(treeText.includes('字体自定义'),
-      '★ 设置页字体节**默认展开**（二次修订：设置页全部开启）⇒ 「字体自定义」直接进树');
-    assert.ok(treeText.includes('全局字体'),
-      '设置页外观必须画出「全局字体」节头（它同时是收起的入口）');
-    // 反向：显式收起（localStorage 里 "0"）⇒ 内容不进树、节头仍在（尊重用户选择）。
-    localStorage.setItem('dsh-wallpaper-engine:picker-font-open', '0');
+    setAppearanceSubTab('typography');
     tree = renderPicker();
     treeText = JSON.stringify(tree);
-    assert.ok(!treeText.includes('字体自定义'),
-      '★ 用户显式收起过 ⇒ 字体内容不许进树（默认值不得覆盖用户选择）');
-    assert.ok(treeText.includes('全局字体'), '收起态下节头仍必须在（重新展开的唯一入口）');
-    localStorage.removeItem('dsh-wallpaper-engine:picker-font-open');
-    // 侧栏渲染台：字体节默认收起 ⇒ renderSidePane 已播种 qp-font-open=1（展开）。
+    assert.ok(treeText.includes('字体自定义') && treeText.includes('字体与可读性'),
+      '「字体与排版」子页签必须画 1:1 字体排版与「字体自定义」');
+    // 侧栏渲染台（字体与排版子页签）
     tree = renderSidePane();
     treeText = JSON.stringify(tree);
-    assert.ok(treeText.includes('字体自定义'), '侧栏外观必须画「字体自定义」（展开态）');
+    assert.ok(treeText.includes('字体自定义'), '侧栏外观「字体排版」必须画「字体自定义」');
     const fontSwitch = findCtlInput(tree, '字体自定义');
     assert.ok(fontSwitch, '侧栏字体自定义开关必须找得到（缺则后面断言零覆盖）');
     if (fontSwitch) {
@@ -1990,13 +1951,12 @@ setTimeout(async () => {
     '对照：三个控件不在渲染树里时同一谓词必须判否（M1 的阳性判据不是恒真）');
       assert.ok(treeText.includes('默认字体'), '展开态下字体族两行（默认字体 / 终端字体）必须在场');
       fontSwitch.props.onChange({ target: { checked: false } });
-      tree = renderSidePane();
-      treeText = JSON.stringify(tree);
     }
 
-    // ── 光标颜色（#83）：随「输入光标」节**整节撤销**后并入「全局 UI 配色」节
-    //    （用户口径：「把输入光标这一栏目取消 …… 光标颜色 …… 并入里面」）。
-    //    它仍然与「UI 配色自定义」总开关**无关**（始终可调）—— 那是并入时明确保留的性质。 ──
+    // ── 光标颜色（#83）：切回「主题与配色」子页签验证「全局 UI 配色」与光标色 ──
+    setAppearanceSubTab('theme');
+    tree = renderSidePane();
+    treeText = JSON.stringify(tree);
     assert.ok(treeText.includes('全局 UI 配色'), '外观 must host the 全局 UI 配色 section');
     assert.ok(!treeText.includes('输入光标'), '「输入光标」节已撤销（内容并入「全局 UI 配色」）');
     assert.equal((treeText.match(/"aria-label":"光标颜色 /g) || []).length, 7, '光标颜色应有 7 个色板（自动 + 6 预设）');
@@ -2382,7 +2342,9 @@ setTimeout(async () => {
       //    ⇒ 渲染器永远收到 undefined ⇒ scale 恒为 1，而**所有隔离判据照样全绿**。
       //    隔离测试证明不了"线接上了"，所以这里直接读源码核对这条线。
       {
-        const cliSrc = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+        // 取文口径：客户端正文族 —— WallpaperPicker 组件体自 2026-11-28 起住
+        // src/client/picker-component.js（量宽 effect 与 ctx 接线都在组件里）。
+        const cliSrc = clientText();
         // ① 量宽度的 effect 必须在，且量的是环那一行（拿"可用宽度"而不是自我指涉的窗口）
         assert.ok(/querySelector\("\.we-picker__mascot-carousel"\)/.test(cliSrc),
           '★ 必须有一个量环那一行宽度的 effect（量不到就永远是设计档尺寸）');
@@ -2649,7 +2611,9 @@ setTimeout(async () => {
       // mascotImage 写进去的动作，而它需要真文件 + 网络）。行为侧那半边由
       // test/verify-scene.mjs 的真 socket 路由用例（导入 / 覆盖 / 清除）覆盖。
       {
-        const srcNow = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+        // 取文口径：客户端正文族（正文 + src/client/*.js 助手模块）。吉祥物立绘的清除处理器
+        // 自 2026-11-28 起住 src/client/handlers/image-assets.js，按单文件读会让"能截出来"这条前置恒假。
+        const srcNow = clientText();
         const tabsNow = panelText();
         assert.ok(/function ropeArtOf\(selLike\)/.test(srcNow)
           && /apiUrl\("\/mascot\?v=" \+ encodeURIComponent\(name\)\)/.test(srcNow),
@@ -2733,10 +2697,13 @@ setTimeout(async () => {
     // ── 「边框」「玻璃(→雾化)」已从「效果」移到「外观」的「细节」段：
     //    在新家要能在、在旧家必须不在（否则就是搬了个寂寞）。 ──
     setTab('appearance');
+    localStorage.setItem('dsh-wallpaper-engine:picker-appearance-subtab', 'glass');
+    localStorage.setItem('dsh-wallpaper-engine:picker-detail-open', '1');
     tree = renderPicker();
     assert.equal(sliderMax(findSliderRow(tree, '雾化')), '60', '雾化（原「玻璃」）必须在「外观」里，上限 60px');
     assert.equal(sliderMax(findSliderRow(tree, '边框')), '90', '边框必须在「外观」里，上限 90%');
     assert.equal(findSliderRow(tree, '玻璃'), null, '「玻璃」这个行名必须已改掉（避免与玻璃颜色/玻璃透明度撞车）');
+    localStorage.removeItem('dsh-wallpaper-engine:picker-detail-open');
     setTab('effects');
     tree = renderPicker();
     assert.equal(findSliderRow(tree, '雾化'), null, '雾化 不得再留在「效果」');
@@ -2942,75 +2909,112 @@ setTimeout(async () => {
       if (i >= 0) out[i] = '4:' + out[i].slice(2);
       return out;
     };
+    // 2026-12-01：卡片新增「来源」徽标（.we-picker__card-source）⇒ 三份 golden 按
+    // WE_SEQ_DUMP 重新录制（NORMAL +2 令牌/张；BATCH 勾选态不渲染两枚角标，保持不变；
+    // HIDDEN 只含少数条目）。结构判据本身没变，仍是逐项相等 + 层级敏感。
     const EXPECTED_NORMAL = [
-      '0:we-picker__modal 1:we-picker__modal-head 2:we-picker__modal-head-left 3:we-vinyl 3:we-vinyl--playing 3:we-vinyl--sm 4:we-vinyl__cover 5:we-vinyl__empty',
-      '4:we-vinyl__hole 3:we-picker__modal-title 2:we-picker__btn 1:we-picker__modal-tabs 2:we-picker__btn 2:we-picker__tab 2:we-picker__tab--active 2:we-picker__btn',
-      '2:we-picker__tab 1:we-picker__modal-body 2:we-picker__row 3:we-picker__hint 3:we-picker__btn 2:we-picker__row 2:we-picker__filter-row 3:we-picker__text',
-      '3:we-picker__search 3:we-picker__rating-menu 4:we-picker__rating-btn 5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on',
-      '6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 3:we-picker__type-menu',
-      '4:we-picker__type-btn 5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle',
-      '5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check',
-      '3:we-picker__orientation-menu 3:we-picker__type-menu 4:we-picker__type-btn 5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on',
-      '6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 2:we-picker__grid 3:we-picker__card 4:we-picker__card-close',
-      '3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type',
-      '4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card',
-      '4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title',
-      '4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide',
-      '3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type',
-      '4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card',
-      '4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title',
-      '4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide',
-      '3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type',
-      '4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card',
-      '4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title',
-      '4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide',
-      '3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type',
-      '4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card',
-      '4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title',
-      '4:we-picker__card-hide 1:we-picker__modal-foot 2:we-picker__hint',
+      "0:we-picker__modal 1:we-picker__modal-head 2:we-picker__modal-head-left 3:we-vinyl 3:we-vinyl--playing 3:we-vinyl--sm",
+      "4:we-vinyl__cover 5:we-vinyl__empty 4:we-vinyl__hole 3:we-picker__modal-title 2:we-picker__btn 1:we-picker__modal-tabs",
+      "2:we-picker__btn 2:we-picker__tab 2:we-picker__tab--active 2:we-picker__btn 2:we-picker__tab 2:we-picker__btn",
+      "2:we-picker__tab 1:we-picker__modal-body 2:we-picker__row 3:we-picker__hint 3:we-picker__btn 2:we-picker__row",
+      "2:we-picker__filter-row 3:we-picker__text 3:we-picker__search 3:we-picker__rating-menu 4:we-picker__rating-btn 5:we-picker__rating-text",
+      "5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle",
+      "6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 3:we-picker__type-menu",
+      "4:we-picker__type-btn 5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on",
+      "6:we-picker__rating-check 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on",
+      "6:we-picker__rating-check 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 3:we-picker__orientation-menu 3:we-picker__type-menu",
+      "4:we-picker__type-btn 5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on",
+      "6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 2:we-picker__grid",
+      "3:we-picker__card 4:we-picker__card-close 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title",
+      "4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-source",
+      "4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-type 4:we-picker__card-source 4:we-picker__card-source--import 4:we-picker__card-title 4:we-picker__card-del 4:we-picker__card-hide",
+      "1:we-picker__modal-foot 2:we-picker__hint",
     ].join(' ').split(' ');
     const EXPECTED_BATCH = [
-      '0:we-picker__modal 1:we-picker__modal-head 2:we-picker__modal-head-left 3:we-vinyl 3:we-vinyl--playing 3:we-vinyl--sm 4:we-vinyl__cover 5:we-vinyl__empty',
-      '4:we-vinyl__hole 3:we-picker__modal-title 2:we-picker__btn 1:we-picker__modal-tabs 2:we-picker__btn 2:we-picker__tab 2:we-picker__tab--active 2:we-picker__btn',
-      '2:we-picker__tab 1:we-picker__modal-body 2:we-picker__row 3:we-picker__hint 3:we-picker__btn 2:we-picker__row 2:we-picker__batch-bar 3:we-picker__hint',
-      '3:we-picker__btn 3:we-picker__btn 2:we-picker__row 2:we-picker__filter-row 3:we-picker__text 3:we-picker__search 3:we-picker__rating-menu 4:we-picker__rating-btn',
-      '5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check',
-      '5:we-picker__rating-toggle 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 3:we-picker__type-menu 4:we-picker__type-btn 5:we-picker__rating-text 5:we-picker__rating-caret',
-      '4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle',
-      '5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 3:we-picker__orientation-menu 3:we-picker__type-menu 4:we-picker__type-btn',
-      '5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check',
-      '5:we-picker__rating-toggle 6:we-picker__rating-check 2:we-picker__grid 3:we-picker__card 4:we-picker__card-close 3:we-picker__card 3:we-picker__card--checked 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder',
-      '4:we-picker__card-title 4:we-picker__card-check 1:we-picker__modal-foot 2:we-picker__hint',
+      "0:we-picker__modal 1:we-picker__modal-head 2:we-picker__modal-head-left 3:we-vinyl 3:we-vinyl--playing 3:we-vinyl--sm",
+      "4:we-vinyl__cover 5:we-vinyl__empty 4:we-vinyl__hole 3:we-picker__modal-title 2:we-picker__btn 1:we-picker__modal-tabs",
+      "2:we-picker__btn 2:we-picker__tab 2:we-picker__tab--active 2:we-picker__btn 2:we-picker__tab 2:we-picker__btn",
+      "2:we-picker__tab 1:we-picker__modal-body 2:we-picker__row 3:we-picker__hint 3:we-picker__btn 2:we-picker__row",
+      "2:we-picker__batch-bar 3:we-picker__hint 3:we-picker__btn 3:we-picker__btn 2:we-picker__row 2:we-picker__filter-row",
+      "3:we-picker__text 3:we-picker__search 3:we-picker__rating-menu 4:we-picker__rating-btn 5:we-picker__rating-text 5:we-picker__rating-caret",
+      "4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check",
+      "5:we-picker__rating-toggle 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 3:we-picker__type-menu 4:we-picker__type-btn",
+      "5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check",
+      "5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check",
+      "5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check 3:we-picker__orientation-menu 3:we-picker__type-menu 4:we-picker__type-btn",
+      "5:we-picker__rating-text 5:we-picker__rating-caret 4:we-picker__rating-list 5:we-picker__rating-toggle 5:we-picker__rating-toggle--on 6:we-picker__rating-check",
+      "5:we-picker__rating-toggle 6:we-picker__rating-check 5:we-picker__rating-toggle 6:we-picker__rating-check 2:we-picker__grid 3:we-picker__card",
+      "4:we-picker__card-close 3:we-picker__card 3:we-picker__card--checked 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder",
+      "4:we-picker__card-title 4:we-picker__card-check 3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check",
+      "3:we-picker__card 4:we-picker__card-placeholder 4:we-picker__card-title 4:we-picker__card-check 1:we-picker__modal-foot 2:we-picker__hint",
     ].join(' ').split(' ');
     const EXPECTED_HIDDEN = [
-      '0:we-picker__modal 1:we-picker__modal-head 2:we-picker__modal-head-left 3:we-vinyl 3:we-vinyl--playing 3:we-vinyl--sm 4:we-vinyl__cover 5:we-vinyl__empty',
-      '4:we-vinyl__hole 3:we-picker__modal-title 2:we-picker__btn 1:we-picker__modal-tabs 2:we-picker__btn 2:we-picker__tab 2:we-picker__btn 2:we-picker__tab',
-      '2:we-picker__tab--active 1:we-picker__modal-body 2:we-picker__row 3:we-picker__hint 3:we-picker__btn 2:we-picker__grid 3:we-picker__card 3:we-picker__card--hidden',
-      '4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide 1:we-picker__modal-foot 2:we-picker__hint',
+      "0:we-picker__modal 1:we-picker__modal-head 2:we-picker__modal-head-left 3:we-vinyl 3:we-vinyl--playing 3:we-vinyl--sm",
+      "4:we-vinyl__cover 5:we-vinyl__empty 4:we-vinyl__hole 3:we-picker__modal-title 2:we-picker__btn 1:we-picker__modal-tabs",
+      "2:we-picker__btn 2:we-picker__tab 2:we-picker__btn 2:we-picker__tab 2:we-picker__tab--active 2:we-picker__btn",
+      "2:we-picker__tab 1:we-picker__modal-body 2:we-picker__row 3:we-picker__hint 3:we-picker__btn 2:we-picker__grid",
+      "3:we-picker__card 3:we-picker__card--hidden 4:we-picker__card-placeholder 4:we-picker__card-type 4:we-picker__card-title 4:we-picker__card-hide",
+      "1:we-picker__modal-foot 2:we-picker__hint",
     ].join(' ').split(' ');
     const modalRoot = findByClass(tree, 'we-picker__modal');
     const seqNormal = modalClassSequence(tree);
     if (process.env.WE_SEQ_DUMP) console.log('SEQ_NORMAL_JSON=' + JSON.stringify(seqNormal));
     // 绝对锚点（不读 golden）：否则"两边都空"也算相等。
     if (!process.env.WE_SEQ_DUMP) {
-      assert.equal(seqNormal.length, 219, '绝对锚点：普通视图的 class 令牌数（空序列不得算通过）');
+      assert.equal(seqNormal.length, 308, '绝对锚点：普通视图的 class 令牌数（空序列不得算通过）');
       assert.ok(collectCards(modalRoot).length >= 25, '绝对锚点：模态框里的卡片数 ≥ 25（关闭卡 + 首窗 29 张）');
       assert.ok(classSequenceMatches(seqNormal, EXPECTED_NORMAL), '普通视图：模态框标记序列与下钻改版后逐字一致（golden 录自虚拟窗口形态）');
     }
@@ -3623,11 +3627,11 @@ setTimeout(async () => {
       assert.ok(adv.includes('省电') && adv.includes('最小化/切页时暂停')
         && adv.includes('窗口失焦时暂停') && adv.includes('使用电池时暂停') && adv.includes('启动时暂停'),
         '高级 must host the 省电 group');
-      assert.ok(adv.includes('实时渲染诊断'), '高级 must host the live 诊断 group');
+      assert.ok(adv.includes('高级与诊断') && adv.includes('live 诊断日志'), '高级 must host the live 诊断 group');
       localStorage.setItem('dsh-wallpaper-engine:picker-tab', 'effects');
       const eff = JSON.stringify(renderPicker());
       assert.ok(!eff.includes('最小化/切页时暂停'), '省电 must not stay in 效果');
-      assert.ok(!eff.includes('实时渲染诊断'), '实时渲染诊断 must not stay in 效果');
+      assert.ok(!eff.includes('live 诊断日志'), 'live 诊断日志 must not stay in 效果');
       console.log('省电 / live 诊断已迁到高级（效果里不再有）: ok');
     }
     // ── 接线判据（#349「启动时暂停」）────────────────────────────────────────
@@ -3635,7 +3639,9 @@ setTimeout(async () => {
     //    处理器漏进 ctx 时开关照渲染、点了没反应（`onChange` 收到的是 undefined），
     //    而所有渲染判据照样全绿。所以这里直接读源码核对这条线（与 paneWidth 同款防线）。
     {
-      const cliSrc = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+      // 取文口径：客户端正文族（正文 + src/client/*.js）。onStartPaused 自 2026-11-28 起住
+      // src/client/handlers/settings-toggle-handlers.js；按单文件读会让这条判据恒假。
+      const cliSrc = clientText();
       const call = cliSrc.match(/renderAdvancedTab\(\{([\s\S]*?)\}\)/);
       assert.ok(call, '（前置）找不到 renderAdvancedTab 的调用点');
       assert.ok(/\bonStartPaused\b/.test(call[1]),
@@ -3742,8 +3748,10 @@ setTimeout(async () => {
     // lib/settings-schema.js），源码里没有手写键列表可抠，而且抠名字也证明不了
     // "宿主真的会接受"。所以改判 ①键集派生 ②结构上必须委托 ③**行为**逐键与 golden 一致。
     {
-      const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
-      const persistSrc = readFileSync(new URL('../src/persistence.js', import.meta.url), 'utf8');
+      // 取文口径：客户端正文族（正文 + src/client/*.js 助手模块）—— 处理器搬出正文后，
+      // 按单文件读会让"持久化直写必须与落盘配对"扫不到它们（漏判），也会把豁免名单判成空转。
+      const src = clientText();
+      const persistSrc = readFileSync(new URL('../src/settings/persistence.js', import.meta.url), 'utf8');
       const host = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
       const schemaMod = await import(new URL('../lib/settings-schema.js', import.meta.url).href);
       const { sanitizeFromSchema, serializeSettings, CLIENT_ONLY, DEFAULTS_ONLY, KINDS, DEFAULTS } = schemaMod;
@@ -3769,7 +3777,7 @@ setTimeout(async () => {
         'id 必须在两侧白名单里但不在 DEFAULTS 里（它是选中项，不是设置项）');
 
       // ①b F3 阶段 2：六个字体键**不在** settings 的持久化白名单里 —— 它们的值住
-      //    `fontsets/<id>.json`（客户端通道见 src/fontset-store.js，宿主侧见 lib/routes/fontsets.js）。
+      //    `fontsets/<id>.json`（客户端通道见 src/settings/fontset-store.js，宿主侧见 lib/routes/fontsets.js）。
       //    与下面的 golden 夹具互为印证：这些键一旦回到白名单，宿主输出就会多出它们、夹具当场漂移。
       //    kind 元数据与默认值**仍须在册**：`sanitizeFontset` 按 `KINDS` 的 kind 消毒、按 `DEFAULTS` 兜底。
       const FONT_KEYS = ['themeColors', 'themeDarkSeparate', 'themeSize', 'themeWeight', 'themeFamily', 'globalFamily', 'componentFonts'];
@@ -3842,7 +3850,7 @@ setTimeout(async () => {
       //      · `src/live-layer.js` ×2 —— `syncLayers` 内部，**本次渲染正由 emit 驱动**（源码注释写明
       //        "这里不 emit：本次 syncLayers 正是由 emit 驱动的"）；
       //      · `src/effects.js` ×3 —— **卸载清理**（禁用 / HMR 后不留上一张壁纸的播放态）。
-      //      · `src/preset-store.js` ×1 —— 通道失败文案的唯一写点（`setPresetError` 助手：
+      //      · `src/settings/preset-store.js` ×1 —— 通道失败文案的唯一写点（`setPresetError` 助手：
       //        清单 / 应用 / 保存 / 删除四条路的失败与清空都汇到它，写点收口是一处 ——
       //         引入玻璃预设时按本棘轮要求归的类）。
       //      给它们注入入口是**仪式**而不是收口（"禁裸写会逼出任意豁免"那条注记就是这个意思）⇒ 这条
@@ -3924,11 +3932,11 @@ setTimeout(async () => {
           why: '卸载清理（禁用 / HMR 后不留上一张壁纸的播放态）；无 emit 是刻意的 —— 这一路径本身就是"把屏上痕迹收干净"',
           fields: ['sceneAudioUrl', 'sceneHasAudio'],
         },
-        'src/fontset-store.js': {
+        'src/settings/fontset-store.js': {
           why: '字体集通道内部的加载态/错误文案/清单；面板经 client.js 的渲染期读取消费（不是每次改动都 emit）',
           fields: ['fontSetActive', 'fontSetError', 'fontSets'],
         },
-        'src/preset-store.js': {
+        'src/settings/preset-store.js': {
           why: '玻璃预设通道内部的清单投影（活跃清单；已删除的出厂不回来，无隐藏形态）；错误文案已收口到 setPresetError 单写点（verify-client ①e 棘轮）',
           fields: ['glassPresets'],
         },        'src/live-layer.js': {
@@ -3945,16 +3953,16 @@ setTimeout(async () => {
             'sceneFrameUrl', 'sceneHasAudio', 'sceneLiveActive', 'sceneLiveSrc', 'sceneVideo',
             'schemeColor', 'slideIntervalMs', 'slidesUrl', 'transcodeState', 'type', 'webLiveSrc'],
         },
-        'src/persistence.js': {
+        'src/settings/persistence.js': {
           why: '启动加载期的一次性赋值（宿主→本地合并的结果），随后由调用方 emit',
           fields: ['hostLoaded', 'sidebarPresent'],
         },
-        'src/system-fonts.js': {
+        'src/settings/system-fonts.js': {
           why: '本机字体清单通道的瞬态（不落盘、不进字体集）：清单 / 在途 / 失败文案 / 取得时刻'
             + '由 ensureSystemFonts 的取数生命周期写入，面板渲染期读取（client.js selection 初始化处有同段注释）',
           fields: ['systemFonts', 'systemFontsApproximate', 'systemFontsAt', 'systemFontsError', 'systemFontsLoading'],
         },
-        'src/video-layer.js': {
+        'src/wallpaper/video-layer.js': {
           why: '视频通道拥有这三个字段的写入权（client.js 那段注释写明）；进度由 /transcode-progress 轮询驱动，'
             + '源码在 syncLayers 内部明确标注 "no emit() here"',
           fields: ['mediaInfo', 'transcodeProgress', 'transcodeReady', 'transcodeState'],
@@ -4159,7 +4167,10 @@ setTimeout(async () => {
         setTransient: '它就是入口本身（只写内存）：通知由调用点负责',
         setCustomFrameLocal: '两个调用点（onCustomFrameFile / onClearCustomFrame）在各自分支里都 emit',
       };
-      const silent = panelSrcs.flatMap((t) => silentHandlers(t))
+      // 口径同上：运行时是一个扁平作用域，处理器可以调用兄弟模块里的通知助手（2026-11-28 搬迁后
+      // onRatingFilterToggle / onTypeFilterToggle 的通知走正文的 emit）—— 按单文件判会误报，
+      // 按作用域整体判一次（与 ①i 同一口径）。
+      const silent = silentHandlers(panelSrcs.join('\n;\n'))
         .filter((n) => !(n in HANDLERS_NOTIFY_ELSEWHERE));
       assert.deepEqual(silent, [],
         '面板处理器写 store 却不会通知（视图会静默停在旧状态）：' + silent.join(', '));
@@ -4192,7 +4203,11 @@ setTimeout(async () => {
         //（weApplyAudio + syncSceneAudio），不是"改了不生效"。同 commitLiveSetting 的两档口径。
         onVideoVolume: 'live 档有意不 emit（拖动中不重渲染，回显由控件就地更新）；抬手档 emit',
       };
-      const branchSilent = panelSrcs.flatMap((t) => pathNotifications(t))
+      // 取文口径：运行时是**一个扁平作用域**（正文 + INLINE_MODULES 全部内联进同一工厂），
+      // 所以处理器完全可以调用兄弟模块里的通知助手。按单文件判会把"跨文件但同作用域"的通知
+      // 当成缺失（2026-11-28 头像裁切搬进 src/client/handlers/image-assets.js 后，onAvatarCropConfirm
+      // 的通知走的就是仍留在正文的 closeAvatarCrop —— 实测假阳性）。合并成一份作用域文本判一次。
+      const branchSilent = pathNotifications(panelSrcs.join('\n;\n'))
         .map((s) => s.split('@')[0]).filter((n) => !(n in BRANCH_NOTIFY_ELSEWHERE));
       assert.deepEqual(branchSilent, [],
         '有分支路径写了 store 却在该路径最后一次写之后没有通知：' + branchSilent.join(', '));
@@ -4225,11 +4240,11 @@ setTimeout(async () => {
         'positive control: 两支各自写、各自通知 ⇒ 不算');
 
       // ② 结构：两侧都必须**委托**给 schema，宿主不得再有手写逐键白名单。
-      //    ⚠️ `serializeSelection` 住在 src/persistence.js ⇒ 那一条按文件归属分源；
+      //    ⚠️ `serializeSelection` 住在 src/settings/persistence.js ⇒ 那一条按文件归属分源；
       //    `sanitizeSettings` 住在 client.js，是对同一份 schema 的另一侧入口。
       assert.ok(/sanitizeFromSchema\(o, "client"\)/.test(src), '客户端 sanitizeSettings 必须委托给 schema');
       assert.ok(/serializeSettings\(selection\)/.test(persistSrc),
-        '客户端 serializeSelection 必须委托给 schema（现在住在 src/persistence.js）');
+        '客户端 serializeSelection 必须委托给 schema（现在住在 src/settings/persistence.js）');
       assert.ok(/sanitizeFromSchema\(raw, 'host'\)/.test(host), '宿主 sanitizeSettings 必须委托给 schema');
       const handWritten = (host.match(/clampNum\(o\.|clampStr\(o\./g) || []).length;
       assert.equal(handWritten, 0,
@@ -4468,8 +4483,11 @@ setTimeout(async () => {
     // DSH_MUT_LIB 变异也能验到；负对照用同一个函数对变异文本判假。
     const hasInventoryFailureEarlyReturn = (src) => {
       const at = src.indexOf('if (next.error) {');
-      const seed = src.indexOf('selection.rotationSeeded = true;');
-      const disable = src.indexOf('selection.rotationEnabled = false;');
+      // ⚠️ 从 at 之后找这两句：构建期把 src/client/*.js 助手模块内联在**正文之前**，这些处理器
+      // （onToggleRotation 等）同样会写 rotationEnabled / rotationSeeded —— 从头找会把前置模块
+      // 里的那次写到前面去，判据随之恒假（2026-11-28 把播放处理器搬出正文后实测）。
+      const seed = src.indexOf('selection.rotationSeeded = true;', at);
+      const disable = src.indexOf('selection.rotationEnabled = false;', at);
       if (at < 0 || seed < 0 || disable < 0) return false;
       if (!(at < seed && at < disable)) return false;
       return /emit\(\);\s*return;/.test(src.slice(at, seed));
@@ -4517,14 +4535,14 @@ setTimeout(async () => {
   }
   assert.ok(effects.length > 0, '效果链至少要跑过一次（effects 记录 ' + effects.length + ' 条）');
 
-// ⑦ 条件求值器住在独立模块（src/we-cond.js），因此可以直接 import 做**行为**测试
+// ⑦ 条件求值器住在独立模块（src/core/we-cond.js），因此可以直接 import 做**行为**测试
 // —— 这是抽模块的核心收益（不必对 src/client.js 做文本断言）。
 // 期望值是**行为快照**：抽模块只允许"行为不动"。
 // ⚠️ 已知语义：本求值器把 `===` / `!==` 也走**宽松**比较（当前实现如此）。
 //    若将来要改成严格比较，必须同步本表并评估对真实壁纸 condition 的影响。
 {
   const { weEvalCondition, weCondTokenize, weCondParse } = await import(
-    new URL('../src/we-cond.js', import.meta.url).href);
+    new URL('../src/core/we-cond.js', import.meta.url).href);
 
   const CASES = [
     // [说明, 表达式, values, 期望]
@@ -4618,8 +4636,8 @@ setTimeout(async () => {
 }
 
 // ── P3-11 阶段 2/3：搬出去的渲染器都只经 ctx（不写 selection / 不自发通知）──────
-// 两次搬迁的契约同口径：模态框 → `src/picker-modal.js`（那 11 处原本内联改 `selection.*`
-// 的箭头都成了 ctx 里的具名回调，动作体留在组件里）；属性面板 → `src/picker-props-panel.js`
+// 两次搬迁的契约同口径：模态框 → `src/picker/picker-modal.js`（那 11 处原本内联改 `selection.*`
+// 的箭头都成了 ctx 里的具名回调，动作体留在组件里）；属性面板 → `src/picker/picker-props-panel.js`
 // （面板状态与「改一个属性」的动作同样留在组件里，渲染器只拿值 + 回调）。
 // 判据只有这一处：数"越过接缝直呼"的次数 —— **按代码判**（先剥注释，否则这些文件的头注
 // 自己提到这两个词就会被误伤）。
@@ -4636,9 +4654,9 @@ setTimeout(async () => {
   };
   // 每条都带一个**非空转锚点**：那串必须在文件里真的存在，否则"零次越界"只是扫了个空文件。
   const RENDERERS = [
-    { file: '../src/picker-modal.js', user: '库视图',
+    { file: '../src/picker/picker-modal.js', user: '库视图',
       anchor: ['function renderPickerModal(ctx)', 'we-picker__modal-head'] },
-    { file: '../src/picker-props-panel.js', user: '属性面板',
+    { file: '../src/picker/picker-props-panel.js', user: '属性面板',
       anchor: ['function renderPickerPropsPanel(ctx)', 'we-picker__props-row'] },
     // P4-15：`panel-tabs.js` 此前**不在**这张表里 —— 它用的是上面那条更弱的判据（只数
     // `selection.` 字面量），于是三类越界全都漏过去了：直接 `emit()`、写模块状态
@@ -4735,7 +4753,7 @@ setTimeout(async () => {
 // 相邻关系绑定 116 个选择器，见文件头注）。判据盯**代码**：装配函数体内不得再出现标记，
 // 且必须调用子渲染器；负对照证明同一条判据能判出"标记确实在子渲染器里"（否则是个恒真判据）。
 {
-  const src = readFileSync(new URL('../src/picker-modal.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/picker/picker-modal.js', import.meta.url), 'utf8');
   // 取"函数体"：从声明处到下一个同级声明（`\n  function `/`\n  export {`）—— 不靠行号。
   const bodyOf = (name) => {
     const i = src.indexOf('function ' + name + '(');
@@ -4768,7 +4786,7 @@ setTimeout(async () => {
 // 判据盯**代码**：装配函数体内不得再出现那批标记，且必须调子渲染器；负对照证明同一条
 // 判据能判出"标记确实在子渲染器里"（否则是个恒真判据）。
 {
-  const src = readFileSync(new URL('../src/quick-panel.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/ui/quick-panel.js', import.meta.url), 'utf8');
   const bodyOf = (name) => {
     const i = src.indexOf('function ' + name + '(');
     assert.ok(i >= 0, '找不到 ' + name + '（判据不得空转）');
@@ -4788,7 +4806,7 @@ setTimeout(async () => {
   }
   const assy = bodyOf('QuickPanel');
   assert.ok(assy.includes('qpRenderCurrent(sel, current, playbackLive)')
-    && assy.includes('qpRenderRotation(sel, groups, playable)')
+    && bodyOf('qpRenderPlaybackPane').includes('qpRenderRotation(sel, groups, playable)')
     && assy.includes('qpRenderTabs(qpTab, switchQpTab)')
     && assy.includes('qpRenderLibrarySection(') && assy.includes('qpRenderFoot(foot)'),
     'QuickPanel 必须是"派生 + 装配"：直接调子渲染器');
@@ -4799,6 +4817,21 @@ setTimeout(async () => {
   assert.ok(bodyOf('qpRenderRow').includes('we-qp__item') && bodyOf('qpRenderFoot').includes('we-qp__foot')
     && bodyOf('qpRenderViewBar').includes('we-qp__viewbar'),
     '负对照：item / foot / viewbar 标记必须落在对应的 qpRender* 子渲染器体内');
+  // ── 删除入口在侧栏也要在（与设置页壁纸库同一套两段式）────────────────────────
+  // 行 / 卡各一枚「删除」按钮（都调模块级的 requestDeleteWallpaper），确认/说明行由装配点
+  // 画的**共用** renderDeleteRow 提供（一份标记，两个壳）。判据盯代码，负对照删调用点后
+  // 同一条判据必须判红 —— 否则"侧栏没有删除"会静默回归。
+  const bodyIn = (source, name) => {
+    const i = source.indexOf('function ' + name + '(');
+    const j = source.indexOf('\n  function ', i + 1);
+    return source.slice(i, j === -1 ? source.indexOf('\n  export {', i) : j);
+  };
+  const hasDeleteEntry = (source, name) => bodyIn(source, name).includes('requestDeleteWallpaper(');
+  assert.ok(hasDeleteEntry(src, 'qpRenderRow') && hasDeleteEntry(src, 'qpRenderCard')
+    && assy.includes('renderDeleteRow(sel)'),
+    '侧栏删除入口：行 / 卡各一枚删除按钮，且装配点画共用的确认/说明行');
+  assert.ok(!hasDeleteEntry(src.replace('requestDeleteWallpaper(w)', 'noop(w)'), 'qpRenderRow'),
+    '负对照：删掉渲染器里的调用点 ⇒ 同一条判据判红');
 }
 
 // ── B4-b2：虚拟面板的窗口必须跟随**祖先**滚动容器的尺寸 / 布局变化重测（issue #340）──
@@ -4810,7 +4843,11 @@ setTimeout(async () => {
 //   · 容器只改相对位置（宿主换会话 / 插队头）⇒ MutationObserver 也要触发重测；
 //   · 卸载 ⇒ RO / MO / scroll 监听全部解绑。
 {
-  const src = readFileSync(new URL('../src/quick-panel.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/ui/quick-panel.js', import.meta.url), 'utf8');
+  // 未测量不得静默截断：以前退化成"前 30 条 + 无 spacer"，尾部条目永远不可见且没有滚动条。
+  assert.ok(/const vEnd = vMeasured[\s\S]{0,240}?: filtered\.length/.test(src),
+    '未测量（首帧 / 刚切视图）时必须全量渲染，量完下一帧再收窄');
+  assert.ok(src.includes('setListNode(node)'), '回调 ref 必须在 el 迟到时触发重测（#340 同族）');
   const constOf = (name) => {
     const m = new RegExp('const ' + name + ' = [^;]+;').exec(src);
     assert.ok(m, '找不到虚拟滚动常量 ' + name + '（判据不得空转）');
@@ -4820,7 +4857,7 @@ setTimeout(async () => {
     ...[ 'QP_ROW_H', 'QP_ROW_GAP', 'QP_CARD_H', 'QP_CARD_GAP', 'QP_CARD_MIN', 'QP_VP_OVERSCAN', 'QP_VP_FIRST'
     ].map(constOf),
     'function qpFindScroller(el) {' + braceBody(src, 'qpFindScroller') + '}',
-    'function qpVirtWindow(ref, count, itemH, gap, cards, tag) {' + braceBody(src, 'qpVirtWindow') + '}',
+    'function qpVirtWindow(ref, count, itemH, gap, cards, tag, node) {' + braceBody(src, 'qpVirtWindow') + '}',
     'globalThis.__qpVirt = { qpFindScroller, qpVirtWindow };',
   ].join('\n');
 
@@ -4920,7 +4957,11 @@ setTimeout(async () => {
 // 那次 measure 把窗口收成一小段后就再也不重测（"新会话只显示一部分壁纸、滚到底没有更多"）。
 // 判据：显示后窗口必须重测，且**迟到的 sc 也补挂了 scroll 监听**，真滚动能继续翻。
 {
-  const src = readFileSync(new URL('../src/quick-panel.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/ui/quick-panel.js', import.meta.url), 'utf8');
+  // 未测量不得静默截断：以前退化成"前 30 条 + 无 spacer"，尾部条目永远不可见且没有滚动条。
+  assert.ok(/const vEnd = vMeasured[\s\S]{0,240}?: filtered\.length/.test(src),
+    '未测量（首帧 / 刚切视图）时必须全量渲染，量完下一帧再收窄');
+  assert.ok(src.includes('setListNode(node)'), '回调 ref 必须在 el 迟到时触发重测（#340 同族）');
   const constOf = (name) => {
     const m = new RegExp('const ' + name + ' = [^;]+;').exec(src);
     assert.ok(m, '找不到虚拟滚动常量 ' + name + '（判据不得空转）');
@@ -4930,7 +4971,7 @@ setTimeout(async () => {
     ...[ 'QP_ROW_H', 'QP_ROW_GAP', 'QP_CARD_H', 'QP_CARD_GAP', 'QP_CARD_MIN', 'QP_VP_OVERSCAN', 'QP_VP_FIRST'
     ].map(constOf),
     'function qpFindScroller(el) {' + braceBody(src, 'qpFindScroller') + '}',
-    'function qpVirtWindow(ref, count, itemH, gap, cards, tag) {' + braceBody(src, 'qpVirtWindow') + '}',
+    'function qpVirtWindow(ref, count, itemH, gap, cards, tag, node) {' + braceBody(src, 'qpVirtWindow') + '}',
     'globalThis.__qpVirt = { qpFindScroller, qpVirtWindow };',
   ].join('\n');
 
@@ -5176,7 +5217,9 @@ setTimeout(async () => {
 // ③ **行为**：拿真 `src/effects.js` 在带间谍的 DOM 替身上跑，live 档必须不读 getComputedStyle、
 // 不碰字体 / 场景音频，但照样写样式变量；同一份替身下无参调用必须**两样都做**（负对照）。
 {
-  const clientSrc = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+  // 取文口径：客户端正文族（正文 + src/client/*.js 助手模块）。播放/外观处理器搬出正文后，
+  // 按单文件读会让 declOf('onVideoVolume') 取到空串（判据恒假）。
+  const clientSrc = clientText();
   const effectsText = readFileSync(new URL('../src/effects.js', import.meta.url), 'utf8');
   const declOf = (name) => {
     const i = clientSrc.indexOf('function ' + name + '(') >= 0
@@ -5421,10 +5464,10 @@ setTimeout(async () => {
 //      focusout 来自别的元素）；
 //   ③ 两道保险（记住项过期 / 交还频率）各自负对照；
 //   ④ 拆除函数摘干净、可重装，且重复安装不叠加。
-// 全部走**真 src/focus-handback.js**（`with` + Proxy 的同一套挂载台；未知自由名直接抛，
+// 全部走**真 src/wallpaper/focus-handback.js**（`with` + Proxy 的同一套挂载台；未知自由名直接抛，
 // 漏抄依赖清单会响亮地红）。
 {
-  const fhSrc = readFileSync(new URL('../src/focus-handback.js', import.meta.url), 'utf8');
+  const fhSrc = readFileSync(new URL('../src/wallpaper/focus-handback.js', import.meta.url), 'utf8');
   const buildFh = (source) => {
     const listeners = [];
     const focused = [];
@@ -5868,7 +5911,8 @@ setTimeout(async () => {
 // 判据口径：凡 `clampNum(…, DEFAULTS.<键>)` 的调用，取值域必须写成 `...schemaRange("<键>")`
 // （两处都要、且键名必须与被钳的那个键一致）⇒ 以后改 `KINDS` 不会再有第二处要改。
 {
-  const src = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+  // 取文口径：客户端正文族 —— 处理器搬进 src/client/*.js 后，单文件读会漏掉它们的取值域。
+  const src = clientText();
   // ⚠️ 正则要同时认得**两种形态**：修好的 `clampNum(v, ...schemaRange("k"), DEFAULTS.k)` 源码里只有
   //    三个实参（spread 在运行期展开成两个），而写手的旧形态是四个（`v, 0, 60, DEFAULTS.k`）。
   //    所以按"最后一个实参是 DEFAULTS.<键>"来切，把它前面的部分整体当"取值域"。
@@ -5899,7 +5943,9 @@ setTimeout(async () => {
 // ② 只读对方（绝不写它的标记）；③ 退场在玻璃三层门控点都生效、复位带滞回、手动重选立刻退；
 // ④ 复位按记忆且不抢用户新选择。
 {
-  const clientSrc = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+  // 取文口径：客户端正文族 —— 皮肤互操作的 ctx.effect 挂载点在 apply() 里，自 2026-11-28
+  // 起住 src/client/plugin-apply.js。
+  const clientSrc = clientText();
   const glassSrc = readFileSync(new URL('../packages/glass/src/glass.js', import.meta.url), 'utf8');
   // ADR-0016 第三刀：effects 的玻璃段随玻璃层出户 ⇒ 门控判据读 glass-layer 源码。
   const glassLayerSrc = readFileSync(new URL('../packages/glass/src/glass-layer.js', import.meta.url), 'utf8');
@@ -6077,7 +6123,7 @@ setTimeout(async () => {
   //    本组两条负对照的锚点是**跨行**字面量 —— 不归一时一个字都匹配不到、`replace` 原样返回
   //    ⇒ 判据会在 Windows 上红成"锚点漂了"（实测：本判据第一次跑 CI 就是这么红的）。
   //    与 verify-glass-surfaces / verify-scene-live 同一口径、同一处方。
-  const navRaw = readFileSync(new URL('../src/nav-icon.js', import.meta.url), 'utf8');
+  const navRaw = readFileSync(new URL('../src/ui/nav-icon.js', import.meta.url), 'utf8');
   const navSrc = navRaw.replace(/\r\n?/g, '\n');
   const navSwapOk = (el) => !!el && el.tagName === 'svg' && el.attrs.class === 'Dws9Sa_navIcon';
 

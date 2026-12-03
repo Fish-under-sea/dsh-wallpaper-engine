@@ -126,7 +126,7 @@ Linux `fc-list`；都拿不到时按字体文件名推，并如实标「推测�
 
 ⚠️ **系统列出的族名不等于浏览器能匹配的族名**（系统保留字体、同一字体的另一种写法都可能取不到）——
 面板渲染时会实测一次，把用不了的略掉并**如实写出略过了几个**。机制与不变量在
-`packages/fonts/lib/routes/system-fonts.js` 与 `src/system-fonts.js` 的文件头；决策与代价见
+`packages/fonts/lib/routes/system-fonts.js` 与 `src/settings/system-fonts.js` 的文件头；决策与代价见
 [ADR-0009](./adr/0009-system-fonts-from-the-os.md)。
 ### 抓帧几何与空帧门禁
 
@@ -183,7 +183,7 @@ Linux `fc-list`；都拿不到时按字体文件名推，并如实标「推测�
 
 壁纸与玻璃独立：关闭壁纸不会关闭玻璃。皮肤中心的公开标记 `html[data-dsh-skin]` 仍使本插件整体让路，离场后恢复。
 
-壁纸在场时，页面让开所需的 `--dsw-alias-bg-base` 与 `--dsw-specific-sidebar-fill` 以**作者 `!important`** 声明（`src/styles/base.js` 的 `body[data-we-wallpaper]` 与深色档两块）。这是**跨插件契约**，不是防御性写法：DSH 的主题 API 允许插件（如 DS Bot 的 Bot 模式）用 `ctx.theme.overrideTokens` 给宿主上色，宿主把令牌以**内联样式**写在 `<body>` 上；普通作者声明必输给内联声明，壁纸层就会被不透明页面基色盖住（[#282](https://github.com/elysia395/dsh-wallpaper-engine/issues/282)，与 [#279](https://github.com/elysia395/dsh-wallpaper-engine/issues/279) 同属「其他插件盖住壁纸」一类）。`!important` 只在壁纸门内生效，壁纸退场后本插件不再声明，宿主内联值原样生效 —— 单向接管，不读不写其他插件的状态。需要自带背板的第三方面板请用自己的底色声明或 `data-we-surface-preserve`，不要改写这两枚页面背景令牌。
+壁纸在场时，页面让开所需的 `--dsw-alias-bg-base` 与 `--dsw-specific-sidebar-fill` 以**作者 `!important`** 声明（`src/styles/base.js` 的 `body[data-we-wallpaper]` 与深色档两块）。这是**跨插件契约**，不是防御性写法：DSH 的主题 API 允许插件（如 DS Bot 的 Bot 模式）用 `ctx.theme.overrideTokens` 给宿主上色，宿主把令牌以**内联样式**写在 `<body>` 上；普通作者声明必输给内联声明，壁纸层就会被不透明页面基色盖住（属「其他插件盖住壁纸」一类）。`!important` 只在壁纸门内生效，壁纸退场后本插件不再声明，宿主内联值原样生效 —— 单向接管，不读不写其他插件的状态。需要自带背板的第三方面板请用自己的底色声明或 `data-we-surface-preserve`，不要改写这两枚页面背景令牌。
 
 玻璃的**页面级背景层令牌映射**（`--dsw-alias-bg-layer-1/2/3`、`--dsw-alias-button-elevated-fill`、`--dsw-alias-bg-overlay` 等）作用在 `body[data-we-glass-page]` 上，对**整页**生效：宿主自己的侧栏按钮、右栏页签栏、设置窗内的卡片都读这一族令牌，只把它传给聊天流会让这些面退回宿主实底。每条映射都带可读性下限（`--we-readability-floor`），不是无下限透明。设置窗口、侧栏和声明式表面的**霜与底色**仍由统一运行管理器按面认领；未知第三方面板的**自有底色声明**、按钮语义色、编辑器语法色和终端 ANSI 色不被改写。
 
@@ -255,6 +255,16 @@ Linux `fc-list`；都拿不到时按字体文件名推，并如实标「推测�
 什么都没有、只剩"UI 崩了"这句转述。因此客户端挂了两个监听器（`error` / `unhandledrejection`），
 把异常的消息与栈前三行写进同一条诊断通道（`[we-live …] client-error · …`，级别 `error`，随 fiber 注销）。
 标签是 `client-error`：排查时先 `Select-String 'client-error' diag/http.jsonl`，有栈就能直接定位。
+
+### 创意工坊：从搜索到落地
+
+工坊是壁纸库的第二条入口：宿主代理 Steam，下载交给 DepotDownloader，客户端只管展示与排队。
+
+- **搜索**（`lib/workshop.js`）：Steam 2025 改版后浏览页只剩 SSR HTML，所以按锚点抓 id / 标题 / 预览图与内嵌总数，再走 `GetPublishedFileDetails` 批量取标签、类型与订阅数（一次 ≤30 个 id）。标签语义是**组内并集、组间交集**；Steam 原生只支持严格 AND，所以组内 OR 拆成多次独立查询再合并去重。详情接口偶发超时会被重试一次，仍失败则降级返回浏览页字段并标 `degraded: true`，不让整次搜索失败。
+- **出入网**：插件在真正出网前主动加载系统根证书（`tls.setDefaultCACertificates('system')`），Steam 加速器这类本地 MITM 代理才不会被判 `fetch failed`；`DSH_WE_SYSTEM_CA=0` 可关掉这条，用于判定「是不是证书适配导致的」。
+- **下载工具**（`lib/depotdl.js`）：先探测本机是否已有 DepotDownloader（`DSH_DEPOTDL_PATH` 可直指），没有才下载安装；安装包按登记表逐版校验 sha256，装成功会记住这次的下载通道（直连 / 国内加速），下次「修复工具」默认沿用。
+- **任务**（`lib/download-manager.js`）：下载 / 取消 / 重试 / 移除都走一张任务表，进度按任务轮询；到盘后条目带 `own: true`，删除面只认这类条目（目录名、位置、`project.json` 三重校验），WE 库里的壁纸一个请求都不发。
+- **凭据**：Steam 登录走 DepotDownloader 的扫码会话；密码只落宿主数据目录（POSIX 0600 / Windows ACL），不进子进程命令行，也不回传前端。
 
 ### 测试
 

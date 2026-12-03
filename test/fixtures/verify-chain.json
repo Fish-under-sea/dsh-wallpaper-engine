@@ -209,7 +209,39 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-glass-composer-native.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-glass-boot-hold.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/verify-market-sticky.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-glass-optics.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-glass-optics-browser.mjs",
           "args": [],
           "tier": "hard",
           "probe": false
@@ -433,6 +465,14 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-glass-theme.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/verify-api-client.mjs",
           "args": [],
           "tier": "hard",
@@ -513,6 +553,14 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-workshop.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/verify-picker-props.mjs",
           "args": [],
           "tier": "hard",
@@ -578,6 +626,14 @@
           "kind": "guard",
           "npm": null,
           "file": "test/verify-upload-store.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-upload-remove.mjs",
           "args": [],
           "tier": "hard",
           "probe": false
@@ -975,6 +1031,14 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-rotation-group-ids.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/live-frame-backfill-smoke.mjs",
           "args": [],
           "tier": "hard",
@@ -1214,7 +1278,39 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-glass-composer-native.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-glass-boot-hold.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/verify-market-sticky.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-glass-optics.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-glass-optics-browser.mjs",
           "args": [],
           "tier": "hard",
           "probe": false
@@ -1438,6 +1534,14 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-glass-theme.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/verify-api-client.mjs",
           "args": [],
           "tier": "hard",
@@ -1518,6 +1622,14 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-workshop.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/verify-picker-props.mjs",
           "args": [],
           "tier": "hard",
@@ -1583,6 +1695,14 @@
           "kind": "guard",
           "npm": null,
           "file": "test/verify-upload-store.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-upload-remove.mjs",
           "args": [],
           "tier": "hard",
           "probe": false
@@ -1963,6 +2083,14 @@
           "kind": "guard",
           "npm": null,
           "file": "test/rotation-prepared-leak-smoke.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-rotation-group-ids.mjs",
           "args": [],
           "tier": "hard",
           "probe": false

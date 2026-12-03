@@ -89,14 +89,14 @@ const subpackageRecipes = () => {
 const registersFile = (text, rel) =>
   new RegExp('["\']?file["\']?\\s*:\\s*["\']' + rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '["\']').test(text);
 
-/** 装配共享注册表（src/extension-registry.js）并登记「扩展」页签的三项。
+/** 装配共享注册表（src/extensions/extension-registry.js）并登记「扩展」页签的三项。
  *
  *  为什么挂载台需要它：三份 bundle（主包 / packages/fx / packages/parallax）的**求值顺序不保证**，
  *  panel-tabs 的 extensionModules() 只问注册表。挂载台是**按文件** import 的，于是必须自己把表
  *  装起来 —— 否则 weExtensionModules 是裸标识符（ReferenceError，且只在渲染「扩展」页签时才炸）。
  *
- *  ⚠️ 这里用字面量路径 join(root, 'src', 'extension-registry.js') 来 import：本守卫因此是
- *  src/extension-registry.js 的真实覆盖（test/verify-guard-map.mjs 的「零覆盖」那条判据认它）。
+ *  ⚠️ 这里用字面量路径 join(root, 'src', 'extensions', 'extension-registry.js') 来 import：本守卫因此是
+ *  src/extensions/extension-registry.js 的真实覆盖（test/verify-guard-map.mjs 的「零覆盖」那条判据认它）。
  *  幂等：两块挂载台共用同一个模块实例，重复登记会撞注册表的「id 重复注册」抛错。
  */
 let weExtensionRegistryPromise = null;
@@ -107,9 +107,9 @@ function installExtensionRegistry() {
   return weExtensionRegistryPromise;
 }
 async function loadExtensionRegistry() {
-  const reg = await import(pathToFileURL(join(root, 'src', 'extension-registry.js')).href);
+  const reg = await import(pathToFileURL(join(root, 'src', 'extensions', 'extension-registry.js')).href);
   Object.assign(globalThis, reg);
-  const avatarMod = await import(pathToFileURL(join(root, 'src', 'ext-avatar.js')).href);
+  const avatarMod = await import(pathToFileURL(join(root, 'src', 'extensions', 'ext-avatar.js')).href);
   const fxMod = await import(pathToFileURL(subFxFile('ext-fx.js')).href);
   const parallaxMod = await import(pathToFileURL(subParallaxFile('ext-parallax.js')).href);
   // 故意**乱序**登记：屏上顺序必须由描述符的 order 决定（注册序 / 数组序不是契约）。
@@ -978,6 +978,28 @@ let mediaEntry;   // C4 复用：C3 里从 inventory 拿到的那条入口 URL
       'root=' + (html.indexOf('__weSiteRoot') !== -1) + ' 顺序=' + html.indexOf('data-we-site-root') + '<' + html.indexOf('data-we-shim'));
     check('HTML entry advertises CORS for opaque origins',
       h(htmlRes, 'Access-Control-Allow-Origin') === '*', h(htmlRes, 'Access-Control-Allow-Origin'));
+    // [security] 同一个入口 HTML 与宿主**同源**：在浏览器里直接打开它（顶层导航）时，
+    // 投毒壁纸的脚本会拿到 DSH 的完整同源权限。顶层导航必须降级成 opaque-origin 沙箱文档。
+    const docRes = await runHandler(filesRoute, entryUrl, { ...FENCE_HEADERS, 'sec-fetch-dest': 'document' });
+    check('top-level navigation gets CSP sandbox (wallpaper HTML loses host same-origin power)',
+      /sandbox\s+allow-scripts/.test(h(docRes, 'Content-Security-Policy') || ''),
+      h(docRes, 'Content-Security-Policy') || '(无)');
+    // 反向：iframe 装载不得带 sandbox 指令 —— 那条渲染路径已经过浏览器用例验证，不在这里改。
+    check('iframe load does not get the CSP sandbox directive',
+      !/sandbox/i.test(h(htmlRes, 'Content-Security-Policy') || ''),
+      h(htmlRes, 'Content-Security-Policy') || '(无)');
+    // 注入幂等标记必须是**随机属性**：字面量 `data-we-shim` 能被壁纸自己的 HTML 注释伪造，
+    // 一旦命中就跳过 shim / 夺焦围栏 / 属性种子注入。
+    check('injection idempotence marker is a per-process random host attribute',
+      /data-we-host-[0-9a-f]{16}="1"/.test(html),
+      'marker=' + (/data-we-host-[0-9a-f]{16}/.test(html)));
+    // 围栏 403 的响应体带着用户可控 subpath：必须显式 text/plain + nosniff。
+    const fenceRes = await runHandler(filesRoute, `${baseUrl}/..%2F..%2Fsecret.txt`);
+    check('fenced 403 is text/plain + nosniff (no MIME sniffing of the reflected path)',
+      fenceRes.__state.status === 403
+        && /text\/plain/.test(h(fenceRes, 'Content-Type') || '')
+        && h(fenceRes, 'X-Content-Type-Options') === 'nosniff',
+      'status=' + fenceRes.__state.status + ' ct=' + (h(fenceRes, 'Content-Type') || '-'));
     const cssRes = await runHandler(filesRoute, `${baseUrl}/style.css`);
     check('stylesheet served as text/css (not octet-stream)',
       cssRes.__state.status === 200 && /text\/css/.test(h(cssRes, 'Content-Type')),
@@ -1198,7 +1220,7 @@ const src = clientText();
 // ⚠️ 这里**在定义点**统一剥掉文件末尾的 `export { … }`：本文件有两处把它喂给 `new Function`
 // （模块级自由变量形态复现台），而 `new Function` 不是模块环境 ⇒ 不剥就是语法错误。
 // 同一手法见 `test/verify-client.mjs` 的 effects 段；构建期内联时也是这么剥的。
-const qpSrc = stripExportBlocks(readFileSync(join(root, 'src', 'quick-panel.js'), 'utf8'));
+const qpSrc = stripExportBlocks(readFileSync(join(root, 'src', 'ui', 'quick-panel.js'), 'utf8'));
 check('前置：qpSrc 已剥掉 `export { … }`（两处 new Function 依赖这条）',
   !/^\s*export\b/m.test(qpSrc), '残留 export ⇒ new Function 会当场语法错误');
 // 同上，但**剥掉注释**：面板那条下钻的判据要找"最后一个 renderUserPropsPanel() 调用点"，
@@ -1395,7 +1417,7 @@ const liveFlagChecks = (() => {
       && !/function\s+liveHeartbeatReady/.test(body),
     // `src/live-layer.js` 的 `export { … }` 块里**只许出现本文件真的声明过的名字**。
     // 背景（本轮顺手发现的既存缺陷）：`retireFadingLayer` / `nudgeWallpaperRepaint` 两个名字
-    // 其实住在 `src/layer-core.js`，却被抄进了这张导出表 —— 内联构建把整块 `export` 剥掉、
+    // 其实住在 `src/wallpaper/layer-core.js`，却被抄进了这张导出表 —— 内联构建把整块 `export` 剥掉、
     // 又把两个文件并进同一个作用域，所以调用点照样解析、`lib/client.js` 一切正常；
     // 但"导出自己没声明的名字"在任何**真** ESM 语境下都是链接期错误
     // （`node --check src/live-layer.js` 报 `Export 'nudgeWallpaperRepaint' is not defined in module`）。
@@ -1616,8 +1638,9 @@ const clientChecks = [
   ['live fps probe reports ui / web / rnd to the diag channel',
     liveSrc.includes('function reportLiveFps') && liveSrc.includes('"live-fps"')
       && liveSrc.includes('function takeUiFps') && liveSrc.includes('wstate.webFps')],
-  // 网页壁纸的 src 直用 host 给的绝对 URL（媒体源）；相对形态仅作回落。
-  ['web live src reuses the absolute media-origin URL', liveSrc.includes('const webEntry = String(selLike.webLiveSrc || "")')
+  // 网页壁纸的入口仍从 host 给的 webLiveSrc 出发（**绝对 URL 是本机主路径**，见 #419 块：
+  // 远程页面才剥成相对路径）。
+  ['web live src is derived from the host-provided webLiveSrc', liveSrc.includes('const webEntry = String(selLike.webLiveSrc || "")')
     && liveSrc.includes('/^https?:\\/\\//i.test(webEntry)')],
   // **实测**症状：「场景类壁纸正常几秒就失效」「网页也是」「失效以后是静态的」
   // 「只有扩展模式」「网页类是预览图」。成因是 extended 的「首帧后延迟 8000ms 换元」自救：
@@ -1630,6 +1653,73 @@ const clientChecks = [
     && /if \(desktopWindowMode\(\) === "extended" && !liveFrameRebuildTimer && useExtendedFrameSwap\(\)\) \{/.test(liveSrc)],
 ];
 for (const [name, ok] of clientChecks) check(name, ok);
+
+// ── #409 / #419：挂载前缀与远程端 web 入口 ──────────────────────────────────────
+{
+  // #419 主修：网页壁纸的 iframe src 必须经 webLiveSrcFor —— 宿主给的是**媒体源 loopback
+  // 绝对 URL**，非本机客户端打它就是打自己（症状：先闪作者预览图、随后整块黑）。
+  const webEntryOk = (s) => s.includes('const src = isWeb ? webLiveSrcFor(webEntry) : selLike.sceneLiveSrc')
+    && s.includes('function webLiveSrcFor(')
+    && s.includes('function remoteLoopbackPath(')
+    && s.includes('if (remoteRel) return apiUrl(remoteRel);');
+  check('#419 远程 web 入口：loopback 绝对 URL 剥成相对路径（经代理回主端口）', webEntryOk(liveSrc));
+  check('#419 负对照：直接把绝对 webLiveSrc 当 iframe src（黑屏病因）会被判红',
+    webEntryOk(liveSrc)
+    && !webEntryOk(liveSrc.replace('const src = isWeb ? webLiveSrcFor(webEntry) : selLike.sceneLiveSrc',
+      'const src = isWeb ? webEntry : selLike.sceneLiveSrc')));
+  // #409：渲染页 iframe 自身也是站点根下的插件路由 ⇒ 必须带挂载前缀。
+  check('#409 渲染页 iframe URL 经 apiUrl（带挂载前缀）',
+    liveSrc.includes('return apiUrl("/wallpaper-engine/scene-live/index.html?type="'));
+  // #409：场景载荷基址的两支必须分开 —— 宿主媒体源的路由就在 BASE 下（**不带**挂载前缀），
+  // 应用源回落是相对路径（**必须**带挂载前缀）。
+  const sceneBase = (liveSrc.match(/function resolveSceneMediaBase\(\) \{[\s\S]{0,900}?\n\}/) || [''])[0];
+  const sceneBaseOk = (s) => s.includes('hostSceneBase + SCENE_FILES_PATH')
+    && s.includes('return apiUrl(SCENE_FILES_PATH);');
+  check('#409 场景载荷基址：宿主源直拼路由、应用源回落走 apiUrl',
+    sceneBaseOk(sceneBase), sceneBase.replace(/\s+/g, ' ').slice(0, 110));
+  check('#409 负对照：应用源回落直拼 origin+路由（不带挂载前缀）会被判红',
+    sceneBaseOk(sceneBase)
+    && !sceneBaseOk(sceneBase.replace('return apiUrl(SCENE_FILES_PATH);',
+      'return (typeof location !== "undefined" && location.origin ? location.origin : "") + SCENE_FILES_PATH;')));
+  // #419 附带的两处降级（media-prep）：web 垫底图取原图、live 不可用时走静态图。
+  const prep = readFileSync(new URL('../src/media-prep.js', import.meta.url), 'utf8');
+  check('#419 降级：web 的 previewUrl 走 scenePreviewUrl（full=1 原图）',
+    prep.includes('selection.previewUrl = (w.type === "scene" || w.type === "web")'));
+  check('#419 降级：web 且 live 不可用时按静态图建层（不再是裸 iframe）',
+    prep.includes('|| (sel.type === "web" && !isLive)'));
+  check('#419 负对照：把 web 从 isStill 里去掉，同一条判据为假',
+    !prep.replace('|| (sel.type === "web" && !isLive)', '').includes('|| (sel.type === "web" && !isLive)'));
+
+  // 行为级（结构判据看不出"远程才剥、本机不剥"）：把两个纯函数抠进 vm，各喂一遍环境。
+  // 抽取面 = originIsRemoteHttp … webLiveSrcFor（到 liveRenderUrl 之前），不含 selection 读取。
+  {
+    const from = liveSrc.indexOf('function originIsRemoteHttp(origin) {');
+    const to = liveSrc.indexOf('function liveRenderUrl(');
+    const fns = from >= 0 && to > from ? liveSrc.slice(from, to) : '';
+    const load = (pageOrigin, text) => runInNewContext(
+      text + '\n({ webLiveSrcFor, remoteLoopbackPath });',
+      { location: { origin: pageOrigin }, URL, apiUrl: (p) => '/MOUNT' + p });
+    const LOOPBACK = 'http://127.0.0.1:52341/wallpaper-engine/scene-files/tok/index.html';
+    const REMOTE_PAGE = 'http://10.0.0.5:8080';
+    const ok = (() => {
+      if (!fns) return false;
+      const remote = load(REMOTE_PAGE, fns);
+      const local = load('http://127.0.0.1:65415', fns);
+      return remote.webLiveSrcFor(LOOPBACK) === '/MOUNT/wallpaper-engine/scene-files/tok/index.html'
+        && local.webLiveSrcFor(LOOPBACK) === LOOPBACK
+        && remote.webLiveSrcFor('https://cdn.example.com/a/index.html') === 'https://cdn.example.com/a/index.html'
+        && remote.webLiveSrcFor('/wallpaper-engine/scene-files/t/i.html') === '/MOUNT/wallpaper-engine/scene-files/t/i.html'
+        && remote.remoteLoopbackPath('http://localhost:9/x') === '/x'
+        && remote.remoteLoopbackPath('https://10.0.0.5:9/x') === '';
+    })();
+    check('#419 行为：远程页面剥 loopback（补挂载前缀）、本机与公网绝对 URL 原样', ok, fns ? '' : '抠不到函数');
+    // 负对照：把剥离分支短路掉（= 回到 #419 的病因），同一组断言必须为假。
+    const broken = load(REMOTE_PAGE, fns.replace('if (remoteRel) return apiUrl(remoteRel);', 'if (false && remoteRel) return apiUrl(remoteRel);'));
+    check('#419 负对照：短路剥离分支后（原病因）行为判据变假',
+      broken.webLiveSrcFor(LOOPBACK) === LOOPBACK
+      && broken.webLiveSrcFor(LOOPBACK) !== '/MOUNT/wallpaper-engine/scene-files/tok/index.html');
+  }
+}
 
 // ── #248：UI 受压时给实时渲染页降帧 ─────────────────────────────────────────────
 // 现场是「Scene 60fps + 液态玻璃 + 大页面」时整窗卡 10s、流式输出期间 1.2s+ 主线程停顿；
@@ -1673,6 +1763,16 @@ for (const [name, ok] of clientChecks) check(name, ok);
     && s3.stop && s3.until === 0
     && !s4.start && s4.until === 5000 + hold,
     JSON.stringify({ s1, s2, s3, s4 }));
+  // #270：玻璃**关**时的对照实验不得假阴性 —— 原实现 glass=on 才记，关掉玻璃一行都不留。
+  const stallBody = braceBody(liveSrc, 'noteLiveStall');
+  check('#270 guard: 玻璃关时也留 stall 证据（glass=off + 节流计数）',
+    /glass=on/.test(stallBody) && /glass=off/.test(stallBody)
+    && /LIVE_GUARD_OFF_LOG_MS/.test(liveSrc)
+    && /liveGuardOffSuppressed/.test(stallBody));
+  check('#270 guard: 玻璃关分支在开窗之前 return（对照组不降帧、不写 liveGuardUntil）',
+    stallBody.indexOf('glass=off') > 0
+    && stallBody.indexOf('glass=off') < stallBody.indexOf('liveGuardStep(liveGuardUntil')
+    && /glass=off" \+ merged\);\n\s*return;/.test(stallBody));
   const target = new Function('LIVE_GUARD_FPS', 'selection',
     braceBody(liveSrc, 'liveGuardTargetFps'));
   check('#248 guard: 目标帧率取用户档位与 15 的较小值（用户选 15 时不反向拉高）',
@@ -1961,13 +2061,13 @@ for (const [name, ok] of clientChecks) check(name, ok);
     // P4-15：入口调用点从 panel-tabs.js 挪进 client.js 的 `onToggleLiveDiag`（渲染器只调处理器）。
     && /function onToggleLiveDiag\(\) \{ toggleLiveDiag\(\); emit\(\); \}/.test(src)
     && /onToggleLiveDiag/.test(tabsSrc));
-  // ── 视频壁纸走**独立通道**（`src/video-layer.js`），不走实时那条路 ──────────────────
+  // ── 视频壁纸走**独立通道**（`src/wallpaper/video-layer.js`），不走实时那条路 ──────────────────
   // 现场（实测）：视频档此前过实时管线的切层内容闸门 ⇒ 整次切换（含过场）被推迟到首个
   // 可解码帧（源越大 / 帧率上限越高越久，十几秒）。正解不是调阈值，而是给视频一条自己的
   // 通道：就绪判据 = 海报**已加载** / 首帧 / 预算，且没画面时旧壁纸留屏（绝不露层底色 ——
   // 改成"poster 属性存在即放行"时出现过"十几秒纯色"，那正是这条注释要防的）。
   {
-    const CH = readFileSync(new URL('../src/video-layer.js', import.meta.url), 'utf8');
+    const CH = readFileSync(new URL('../src/wallpaper/video-layer.js', import.meta.url), 'utf8');
     const LIVE = liveText();
     check('视频通道有独立的就绪判据 videoContentReady（海报已加载 / 首帧）',
       CH.includes('function videoContentReady(video)')
@@ -2026,8 +2126,8 @@ for (const [name, ok] of clientChecks) check(name, ok);
       && src.includes('addEventListener("pointerover", onWarmPointerOver, { capture: true, passive: true });')
       && CH.includes('VIDEO_WARM_HOVER_MS')
       && src.includes('disposeWarmVideo();')
-      && readFileSync(join(root, 'src', 'picker-modal.js'), 'utf8').includes('"data-we-id": String(w.id)')
-      && readFileSync(join(root, 'src', 'quick-panel.js'), 'utf8').includes('"data-we-id": String(w.id)'));
+      && readFileSync(join(root, 'src', 'picker', 'picker-modal.js'), 'utf8').includes('"data-we-id": String(w.id)')
+      && readFileSync(join(root, 'src', 'ui', 'quick-panel.js'), 'utf8').includes('"data-we-id": String(w.id)'));
     // faststart：从"落盘变体"改成"服务期虚拟布局"（磁盘 0），以及"字节布局不得中途改换"。
     //   · 真机取证（当时加的临时插桩，已随该次提交删除）：播放器对 `Range: bytes=0-` 会
     //     **顺流整读**，moov 在尾部的源于是要读到文件末尾才报元数据，耗时 ∝ 文件大小
@@ -2093,7 +2193,7 @@ const hostLib = hostLibComposed;
     //   · 围栏 —— 通道文件里不得出现清单里的任何符号；
     //   · **反空转地板** —— 清单里的符号必须仍真实存在于实时模块（否则有人改名之后，
     //     围栏就成了"查一堆不存在的名字"，永远绿）。
-    const CHANNEL_FILES = ['../src/video-layer.js', '../src/layer-core.js'];
+    const CHANNEL_FILES = ['../src/wallpaper/video-layer.js', '../src/wallpaper/layer-core.js'];
     const LIVE_ONLY = [
       'liveRenderEnabled', 'liveRenderUrl', 'applyLiveControls', 'startLiveWatch', 'stopLiveWatch',
       'liveFail', 'liveFrameEl', 'buildLivePoster', 'scheduleLiveMount', 'createLiveFrame',
@@ -2124,13 +2224,13 @@ const hostLib = hostLibComposed;
     // 并入的 transcode.js —— 免得以后"扩容"成一份过期名单（那种名单会静静地不再看守）。
     check('⑦ 围栏名单恰好覆盖视频通道（通道 + 共用核心，不含已并入的 transcode.js）',
       CHANNEL_FILES.length === 2
-      && CHANNEL_FILES.includes('../src/video-layer.js')
-      && CHANNEL_FILES.includes('../src/layer-core.js')
+      && CHANNEL_FILES.includes('../src/wallpaper/video-layer.js')
+      && CHANNEL_FILES.includes('../src/wallpaper/layer-core.js')
       && !CHANNEL_FILES.some((f) => f.includes('transcode')));
   }
     // 搬移要**真的发生**：符号在核心里有定义，且原处不再有副本（否则只是复制一份、
     // 两条通道各留一个 —— 改一边另一边不动，那比不搬更坏）。
-    const coreSrc = readFileSync(new URL('../src/layer-core.js', import.meta.url), 'utf8');
+    const coreSrc = readFileSync(new URL('../src/wallpaper/layer-core.js', import.meta.url), 'utf8');
     const liveSrc = liveText();
     const movedBlocks = ['nudgeWallpaperRepaint', 'onScreenBrief', 'retireFadingLayer', 'startLayerTransition', 'layerKeyDiff', 'switchTransitionOf', 'releaseLayerMedia', 'openRotationAudioGate', 'mediaFramesOf',
       'scheduleFadingLayerRemoval', 'applyInlineStyle'];
@@ -2140,7 +2240,7 @@ const hostLib = hostLibComposed;
       movedBlocks.map((n) => n + ':' + defsInFile(coreSrc, n) + '/' + defsInFile(liveSrc, n)).join(' '));
     // ③ 的搬移同理：视频档的媒体构建必须在**视频通道**里，media-prep 只留委托。
     const prepSrc = readFileSync(new URL('../src/media-prep.js', import.meta.url), 'utf8');
-    const videoSrc = readFileSync(new URL('../src/video-layer.js', import.meta.url), 'utf8');
+    const videoSrc = readFileSync(new URL('../src/wallpaper/video-layer.js', import.meta.url), 'utf8');
     check('③ 视频档的媒体构建在视频通道里，media-prep 里不再有副本（只剩委托）',
       defsInFile(videoSrc, 'buildVideoMedia') === 1
       && defsInFile(prepSrc, 'buildVideoMedia') === 0
@@ -2311,19 +2411,19 @@ const hostLib = hostLibComposed;
   //    它跟另三个模块的关键差别是**它动宿主的会话 DOM**（给消息行补头像节点）——
   //    所以"产物里只有一份"在这里更要紧：两份注入逻辑就是同一行补两个头像。
   check('avatar-layer.js 已登记进 INLINE_MODULES 且在产物里只有一份',
-    /file:\s*'src\/avatar-layer\.js'/.test(build)
+    /file:\s*'src\/extensions\/avatar-layer\.js'/.test(build)
     && (bundle.match(/function syncAvatarLayer\(\)/g) || []).length === 1
     && (bundle.match(/function disposeAvatarLayer\(\)/g) || []).length === 1
     // 补头像只有一条路径（行标记 + 节点填充都在它里），混回两份 = 一行补两个头。
     && (bundle.match(/function avatarDecorateRow\(/g) || []).length === 1
     && (bundle.match(/function avatarFillNode\(/g) || []).length === 1);
   check('ext-perf.js 已登记进 INLINE_MODULES 且在产物里只有一份',
-    /file:\s*'src\/ext-perf\.js'/.test(build)
+    /file:\s*'src\/extensions\/ext-perf\.js'/.test(build)
     && (bundle.match(/function renderPerfIsland\(ctx\)/g) || []).length === 1
     && bundle.includes('PERF_EXTENSION_MODULE')
     && bundle.includes('weRegisterExtensionModule("perf", PERF_EXTENSION_MODULE)'));
   check('ext-avatar.js 已登记进 INLINE_MODULES 且在产物里只有一份',
-    /file:\s*'src\/ext-avatar\.js'/.test(build)
+    /file:\s*'src\/extensions\/ext-avatar\.js'/.test(build)
     && (bundle.match(/function renderAvatarIsland\(ctx\)/g) || []).length === 1
     && bundle.includes('avatarRadius') && bundle.includes('avatarUserImage')
     // A3 起**不再**断言"三项写在同一张静态数组里"：avatar 仍住主包，fx / parallax 各住自己的
@@ -2336,11 +2436,11 @@ const hostLib = hostLibComposed;
     // 两种拼写都要认：宿主注入的显式键是 registerExtensionModule（小写 r），
     // 包内的冻结表函数是 weRegisterExtensionModule（大写 R）—— 只认一种就会漏掉某一侧。
     .matchAll(/[Rr]egisterExtensionModule\(\s*['"]([\w-]+)['"]/g)).map((m) => m[1]);
-  const unionIsFour = (ids) => Array.from(new Set(ids)).sort().join(',') === 'avatar,fx,parallax,perf';
-  check('扩展模块 id 三份产物并集恰好四项（avatar · perf 主包 / fx · parallax 各自子包）',
-    unionIsFour(regIds), regIds.join(',') || '一处注册调用都没找到');
+  const unionIds = (ids) => Array.from(new Set(ids)).sort().join(',') === 'assistant-bubble,avatar,fx,parallax,perf';
+  check('扩展模块 id 三份产物并集恰好五项（avatar · perf · assistant-bubble 主包 / fx · parallax 各自子包）',
+    unionIds(regIds), regIds.join(',') || '一处注册调用都没找到');
   check('negative control: 并集少一项 / 多一项都判红（同一份判据函数）',
-    !unionIsFour(['fx', 'parallax']) && !unionIsFour(regIds.concat(['zzz'])));
+    !unionIds(['fx', 'parallax']) && !unionIds(regIds.concat(['zzz'])));
   check('panel-tabs 的 extensionModules() 只问注册表（不留静态清单 —— 跨包顺序不是契约）',
     /function extensionModules\(\) \{\s*\n?\s*return weExtensionModules\(\);/.test(tabsHubSrc));
   // 顺序的真源 = **描述符声明的 order**（avatar=1 / fx=2 / parallax=3），不是任何数组序。
@@ -2351,10 +2451,10 @@ const hostLib = hostLibComposed;
     const m = /order:\s*(\d+)/.exec(text.slice(i, i + 4000));
     return m ? Number(m[1]) : null;
   };
-  const avatarExtSrc = readFileSync(join(root, 'src', 'ext-avatar.js'), 'utf8');
+  const avatarExtSrc = readFileSync(join(root, 'src', 'extensions', 'ext-avatar.js'), 'utf8');
   const fxExtSrc = readFileSync(subFxFile('ext-fx.js'), 'utf8');
   const parExtSrc = readFileSync(subParallaxFile('ext-parallax.js'), 'utf8');
-  const perfExtSrc = readFileSync(join(root, 'src', 'ext-perf.js'), 'utf8');
+  const perfExtSrc = readFileSync(join(root, 'src', 'extensions', 'ext-perf.js'), 'utf8');
   check('屏上顺序 = 描述符的 order（avatar 1 / fx 2 / parallax 3 / perf 4）· 不靠数组序',
     orderOfModule(avatarExtSrc, 'AVATAR_EXTENSION_MODULE') === 1
     && orderOfModule(fxExtSrc, 'FX_EXTENSION_MODULE') === 2
@@ -2397,48 +2497,48 @@ const hostLib = hostLibComposed;
       ? true
       : (new RegExp('readQpOpen\\(\\s*' + key + '\\s*,\\s*false\\s*\\)').test(qpSrc) ? false : null));
     const sidebarDefaults = [
-      ['细节', 'QP_DETAIL_OPEN_KEY', true],
-      ['玻璃 UI', 'QP_GLASS_UI_OPEN_KEY', true],
+      ['玻璃材质', 'QP_GLASS_UI_OPEN_KEY', true],
+      ['区域玻璃', 'QP_GLASS_ZONES_OPEN_KEY', true],
+      ['细节', 'QP_DETAIL_OPEN_KEY', false],
       ['侧边栏圆角', 'QP_CORNERS_OPEN_KEY', false],
       ['全局 UI 配色', 'QP_UI_COLOR_OPEN_KEY', false],
       ['全局字体', 'QP_FONT_OPEN_KEY', false],
     ];
     for (const [name, key, want] of sidebarDefaults) {
       const got = qpDefault(key);
-      check('侧边栏「' + name + '」默认' + (want ? '展开' : '隐藏') + '（用户口径：后三节默认隐藏）',
+      check('侧边栏「' + name + '」默认' + (want ? '展开' : '隐藏') + '（精简首屏：仅玻璃核心默认展开）',
         got === want, '实测 ' + (got === null ? '（读不到默认值）' : got ? '展开' : '隐藏'));
     }
-    check('侧边栏：**后面三节**默认隐藏、前面两节默认展开',
+    check('侧边栏：玻璃材质与区域玻璃默认展开，低频四节默认隐藏',
       sidebarDefaults.every(([, key, want]) => qpDefault(key) === want),
       sidebarDefaults.map(([n, key]) => n + '=' + (qpDefault(key) ? '展开' : '隐藏')).join(' '));
     // 「详细玻璃调节」是**子门**（管玻璃节内部的高级行），与整节门不是一回事 ⇒ 默认仍收起。
     check('侧边栏「详细玻璃调节」子门默认收起（它与整节门不是一回事）',
       qpDefault('QP_GLASS_DETAIL_KEY') === false, '默认 ' + (qpDefault('QP_GLASS_DETAIL_KEY') ? '展开' : '收起'));
-    // 设置页：四个门共用 `readSavedPickerOpen`（无默认值参数 ⇒ 默认值写在那条读函数里），
-    // 另两个各有自己的读函数。所以这里验"**读函数在 null 分支返回 true**"。
+    // 设置页：高频三节（主题预设 / 玻璃材质 / 区域玻璃）默认展开，低频四节默认收起以保持首屏精简。
     const pickerReads = [
-      ['细节', 'readSavedPickerOpen', 'PICKER_DETAIL_OPEN_KEY'],
-      ['主题预设', 'readSavedPickerOpen', 'PICKER_PRESETS_OPEN_KEY'],
-      ['玻璃 UI', 'readSavedPickerOpen', 'PICKER_GLASS_UI_OPEN_KEY'],
-      ['侧边栏圆角', 'readSavedPickerOpen', 'PICKER_CORNERS_OPEN_KEY'],
-      ['全局 UI 配色', 'readSavedPickerUiColorOpen', null],
-      ['全局字体', 'readSavedPickerFontOpen', null],
+      ['主题预设', 'readSavedPickerOpen', 'PICKER_PRESETS_OPEN_KEY', true],
+      ['玻璃材质', 'readSavedPickerOpen', 'PICKER_GLASS_UI_OPEN_KEY', true],
+      ['区域玻璃', 'readSavedPickerOpen', 'PICKER_GLASS_ZONES_OPEN_KEY', true],
+      ['细节', 'readSavedPickerOpen', 'PICKER_DETAIL_OPEN_KEY', false],
+      ['侧边栏圆角', 'readSavedPickerOpen', 'PICKER_CORNERS_OPEN_KEY', false],
+      ['全局 UI 配色', 'readSavedPickerUiColorOpen', null, false],
+      ['全局字体', 'readSavedPickerFontOpen', null, false],
     ];
-    for (const [name, reader, key] of pickerReads) {
+    for (const [name, reader, key, want] of pickerReads) {
       const body = fnBody(src, reader);
-      // ① 该节确实交给这条读函数。⚠️ 三节是**经自定义 hook** 传键的
-      //    （`usePickerSectionOpen(PICKER_DETAIL_OPEN_KEY)` → hook 内 `readSavedPickerOpen(key)`），
-      //    所以"接线"要验两段：键进了 hook、hook 把键交给读函数。第一版只验了
-      //    `readSavedPickerOpen(KEY)` 直连 ⇒ 三节全假红（键根本不在这条调用里）。
       const wired = key
-        ? (new RegExp('usePickerSectionOpen\\(\\s*' + key + '\\s*\\)').test(src)
-          && /readSavedPickerOpen\(key\)/.test(src))
+        ? (new RegExp('usePickerSectionOpen\\(\\s*' + key + '\\s*,\\s*' + String(want) + '\\s*\\)').test(src)
+          && /readSavedPickerOpen\(key,\s*defaultOpen\)/.test(src))
         : true;
-      // ② 读函数在"从没表过态"（localStorage 为 null）时返回 true = 默认展开
-      const m = body.match(/if\s*\(\s*v\s*===\s*null\s*\)\s*return\s+(true|false)\s*;/);
-      const def = m ? m[1] === 'true' : null;
-      check('设置页「' + name + '」默认展开（"全部开启"）',
-        wired && def === true,
+      const def = key
+        ? (/if\s*\(\s*v\s*===\s*null\s*\)\s*return\s+fallback\s*;/.test(body) ? want : null)
+        : (() => {
+            const m = body.match(/if\s*\(\s*v\s*===\s*null\s*\)\s*return\s+(true|false)\s*;/);
+            return m ? m[1] === 'true' : null;
+          })();
+      check('设置页「' + name + '」默认' + (want ? '展开' : '收起') + '（精简首屏分层）',
+        wired && def === want,
         '接线=' + wired + ' 默认=' + (def === null ? '（读不到 null 分支）' : def ? '展开' : '收起'));
     }
     // ⚠️ 存储语义：**读到 "0" 必须当收起**（用户显式收起过，默认值不许覆盖他的选择）。
@@ -2860,9 +2960,9 @@ check('宿主端出场景载荷的源，且按 sceneLive 门控（没有场景�
 // 那是恒真式判据，属于 P3-16 点名的形态）。所以抠出 mediaBase 的赋值再断言它消费宿主值
 // —— 场景路径消费 resolveSceneMediaBase()（issue #129：那里同时决定远程页面回落自身
 // origin；宿主源是 127.0.0.1 loopback，远程客户端打它等于打自己）。
-const mbAssign = (liveSrc.match(/const mediaBase = [\s\S]{0,220}?;/) || [''])[0];
+const mbAssign = (liveSrc.match(/const mediaBase = [\s\S]{0,400}?;/) || [''])[0];
 check('客户端场景 mediaBase 的**赋值表达式**消费宿主给的源（经 resolveSceneMediaBase）',
-  /isWeb \? /.test(mbAssign) && /resolveSceneMediaBase\(\)/.test(mbAssign)
+  /isWeb\s*\?/.test(mbAssign) && /resolveSceneMediaBase\(\)/.test(mbAssign)
     && !/const mediaBase = location\.origin/.test(mbAssign),
   mbAssign.replace(/\s+/g, ' ').slice(0, 90));
 check('该源来自宿主载荷 inventory.sceneMediaBase',
@@ -3035,10 +3135,15 @@ check('client 按曲目缓存封面并重试（宿主下载封面是异步的）
   src.includes('function scheduleArtworkFetch(') && src.includes('MEDIA_ART_MAX_TRIES'));
 check('client 不再向渲染页透传歌词（lyrics 字段与 push key 里的歌词版本都已移除）',
   !src.includes('m.lyrics') && !src.includes('lyrRev') && src.includes('albumArtist: m.albumArtist || ""'));
-check('音频桥按宿主 running 装卸（装了桥 = 渲染页放弃自带音频源）',  src.includes('function syncAudioBridge(frame, running)') && src.includes('syncAudioBridge(frame, d.running === true)'));
+// #416：running 判定先落到 mediaHostRunning（同一个原子值同时供 1Hz 降频与装桥用），
+// 判据跟着钉这条链，而不是钉某一次调用的字面量。
+check('音频桥按宿主 running 装卸（装了桥 = 渲染页放弃自带音频源）',
+  src.includes('function syncAudioBridge(frame, running)')
+  && src.includes('mediaHostRunning = d.running === true;')
+  && src.includes('syncAudioBridge(frame, mediaHostRunning)'));
 // 无真实频谱时收起「靠频谱才有内容」的合成层（#167）：没有音频输入时，音频可视化层
 // 退化成一整块**空矩形**，而作者叠在其上的 scroll 照跑 ⇒ 屏幕上是一条匀速横爬的带子，
-// 用户只会当成渲染故障。四条缺一不可：与桥**同拍**调用（否则永不生效）、两条收层判据
+// 用户只会当成渲染故障。四条缺一不可：随桥态 / 场景身份**收敛**（#416 起不再每拍重跑，但翻转与换场景必须补）、两条收层判据
 // 各自在场（合成层 / 频谱特效）、以及**可逆**（恢复采集要逐层还原，不能永久改场景）。
 {
   const fnBody = (text, name) => {
@@ -3055,12 +3160,125 @@ check('音频桥按宿主 running 装卸（装了桥 = 渲染页放弃自带音�
       && /const wantHide = !running;/.test(body)
       && /layer\.visible = true;/.test(body);
   };
-  check('音频桥同拍收敛音频反应层（合成层 + 频谱特效两条判据都在）',
+  check('音频桥收敛音频反应层（合成层 + 频谱特效两条判据都在）',
     /syncAudioReactiveLayers\(frame, running\)/.test(fnBody(src, 'syncAudioBridge')) && reactiveWiring(src),
     '#167：没频谱 → 那层只是一块空矩形 + 作者的 scroll 平移');
+  // #416：收敛从「与桥同拍（20Hz）」改成「桥态翻转 / 场景换新」时才跑。判据不能只钉
+  // 「有调用」—— 那样把门去掉也能过；要连门、场景身份刷新、调用三件一起钉住。
+  const bridgeGate = (text) => {
+    const body = fnBody(text, 'syncAudioBridge');
+    return /const scene = frame\.contentWindow && frame\.contentWindow\.__scene;/.test(body)
+      && /mediaSceneRef !== scene \|\| mediaBridgeRunning !== running/.test(body)
+      && /mediaSceneRef = scene;/.test(body)
+      && /syncAudioReactiveLayers\(frame, running\);/.test(body);
+  };
+  check('音频层收敛只在「桥态翻转 / 场景换新」时发生（#416：不再 20Hz 遍历整层）',
+    bridgeGate(src), '40 层场景 × 20Hz = 每秒 800 次字符串匹配，纯浪费');
+  check('negative control: 去掉收敛门 ⇒ 判红',
+    !bridgeGate(src.replace('mediaSceneRef !== scene || mediaBridgeRunning !== running', 'true')));
+  check('negative control: 去掉场景身份刷新（换场景不再重收）⇒ 判红',
+    !bridgeGate(src.replace('mediaSceneRef = scene;', '')));
   check('negative control: 放宽成「所有合成层」或去掉可逆分支都会被判出',
     !reactiveWiring(src.replace(/layer\.image\.indexOf\("composelayer"\) < 0/g, 'false'))
       && !reactiveWiring(src.replace('layer.visible = true;', '')));
+}
+
+// ── #416：频谱轮询的消费者判据 / 降频 / 超时看门狗 ────────────────────────────
+// 原实现只有「帧还在不在」一个判据：暂停、隐藏、包内没音频层时照打 20Hz，每拍
+// touch() 给 media-bridge 续命，15 分钟的 idle-stop 永远到不了期（实测暂停后仍 19.6 次/秒）。
+{
+  const fnBody = (text, name) => {
+    const i = text.indexOf('function ' + name + '(');
+    if (i < 0) return '';
+    const j = text.indexOf('\n}', i);
+    return j < 0 ? text.slice(i) : text.slice(i, j);
+  };
+  const pollGates = (text) => {
+    const body = fnBody(text, 'startMediaSync');
+    return /if \(document\.hidden \|\| !isEffectivelyPlaying\(\)\) return;/.test(body)
+      && /const spectrumEvery = mediaHostRunning === false \? 20 : 1;/.test(body)
+      && /AbortSignal\.timeout\(2000\)/.test(body);
+  };
+  check('频谱轮询在隐藏 / 暂停 / 遮挡时早退（#416：不再给 media-bridge 续命）', pollGates(src));
+  check('negative control: 去掉 hidden/播放态早退 ⇒ 判红',
+    !pollGates(src.replace('if (document.hidden || !isEffectivelyPlaying()) return;', '')));
+  check('negative control: 去掉 running=false 的 1Hz 降频 ⇒ 判红',
+    !pollGates(src.replace('mediaHostRunning === false ? 20 : 1', '1')));
+  check('negative control: 去掉 2s 超时看门狗 ⇒ 判红',
+    !pollGates(src.replaceAll('AbortSignal.timeout(2000)', 'undefined')));
+}
+
+// ── #416 行为面：真跑一遍定时回调，数每秒请求数（静态判据证明不了「到底发了几次」）──
+// 口径：一个 tick = 50ms。播放中 100 tick = 5s ⇒ 频谱 100 次（20Hz）、Now Playing 5 次（1Hz）；
+// 隐藏 / 暂停 ⇒ 0 次；宿主 running=false ⇒ 首拍之后按 1Hz 降频（5s 内个位数）。
+{
+  const mediaFrameSrc = readFileSync(join(root, 'src', 'client', 'media-frame.js'), 'utf8');
+  const bootMedia = (opts = {}) => {
+    const state = { playing: true, hostRunning: true, ...opts };
+    const calls = [];
+    let tick = null;
+    const frame = {
+      isConnected: true,
+      contentWindow: { __wp: { setAudioBridge() {}, setMedia() {}, setMediaControl() {} }, __scene: { layers: [] } },
+    };
+    const sandbox = {
+      document: { hidden: false, body: {} },
+      window: { devicePixelRatio: 1 },
+      performance: { now: () => 0 },
+      AbortSignal,
+      setInterval: (fn) => { tick = fn; return 1; },
+      clearInterval: () => {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      selection: { audioSource: 'auto', mediaIntegration: true, sceneLiveActive: true },
+      isEffectivelyPlaying: () => state.playing,
+      apiJson: (path, o) => {
+        calls.push({ path, opts: o });
+        return Promise.resolve({ ok: true, status: 200, data: { ok: true, running: state.hostRunning, bands: [1, 2, 3] } });
+      },
+      apiFetch: async () => ({ ok: true }),
+      apiPostJson: async () => ({ ok: true }),
+      syncMediaControl: () => {},
+      syncAudioBridge: () => {},
+      syncAudioReactiveLayers: () => {},
+      reportClientDiag: () => {},
+      liveWatch: null,
+    };
+    const api = runInNewContext(mediaFrameSrc + '\n;({ startMediaSync });', sandbox, { filename: 'media-frame.js' });
+    api.startMediaSync(frame);
+    return {
+      calls,
+      setHidden(v) { sandbox.document.hidden = v; },
+      setPlaying(v) { state.playing = v; },
+      setHostRunning(v) { state.hostRunning = v; },
+      async ticks(n) {
+        for (let i = 0; i < n; i += 1) { tick(); await new Promise((r) => { setImmediate(r); }); }
+      },
+    };
+  };
+  const count = (h, path) => h.calls.filter((c) => c.path === path).length;
+  const baseline = bootMedia();
+  await baseline.ticks(100);
+  check('播放中频谱 ≈20 次/秒、Now Playing 1 次/秒（#416 基线）',
+    count(baseline, '/audio-spectrum') === 100 && count(baseline, '/now-playing') === 5,
+    'spectrum=' + count(baseline, '/audio-spectrum') + ' nowPlaying=' + count(baseline, '/now-playing'));
+  check('频谱请求带 2s 超时看门狗（signal 在 init 里）',
+    Boolean(baseline.calls[0] && baseline.calls[0].opts && baseline.calls[0].opts.signal));
+  const hiddenCase = bootMedia();
+  hiddenCase.setHidden(true);
+  await hiddenCase.ticks(100);
+  const pausedCase = bootMedia({ playing: false });
+  await pausedCase.ticks(100);
+  check('页面隐藏 / 壁纸暂停时频谱请求为 0（#416 主判据：不再给 media-bridge 续命）',
+    count(hiddenCase, '/audio-spectrum') === 0 && count(pausedCase, '/audio-spectrum') === 0,
+    'hidden=' + count(hiddenCase, '/audio-spectrum') + ' paused=' + count(pausedCase, '/audio-spectrum'));
+  const degraded = bootMedia({ hostRunning: false });
+  await degraded.ticks(100);
+  const degradedCount = count(degraded, '/audio-spectrum');
+  check('宿主 running=false 时频谱退到 1Hz（5s 内个位数，不是 100 次）',
+    degradedCount >= 4 && degradedCount <= 7, 'spectrum=' + degradedCount);
 }
 // 媒体控制面（控制反转）：场景壁纸里 Now Playing 组件的按钮由渲染页推断成动作，
 // 打到宿主注入的控制面 → POST /media-control → 中间件真控播放器。判据按**源码形态**
@@ -3098,7 +3316,7 @@ check('host 侧 /media-control 只收 POST + 动作走 mediaBackend.control（�
     .filter((line) => line.includes('switchRow(')
       && (line.includes('mediaIntegration') || line.includes('audioSource')));
   const tabsCode = stripComments(tabsSrc);
-  const qpCode = stripComments(readFileSync(join(root, 'src', 'quick-panel.js'), 'utf8'));
+  const qpCode = stripComments(readFileSync(join(root, 'src', 'ui', 'quick-panel.js'), 'utf8'));
   check('两键退役为常开（schema kind const + 默认接入）',
     schemaMod.DEFAULTS.audioSource === 'auto' && schemaMod.KINDS.audioSource.kind === 'const'
       && schemaMod.DEFAULTS.mediaIntegration === true && schemaMod.KINDS.mediaIntegration.kind === 'const'
@@ -3235,10 +3453,10 @@ check('属性面板热更新走 __wp.updateWebProps',
   src.includes('function applyUserProps(') && src.includes('wp.updateWebProps(wire)'));
 check('属性面板值以渲染页实时表为准（getProperties）',
   src.includes('wp.getProperties()') && src.includes('function loadUserPropDefs('));
-// 求值器自 P1-7 起是**独立模块** src/we-cond.js（构建期内联回客户端作用域）。
+// 求值器自 P1-7 起是**独立模块** src/core/we-cond.js（构建期内联回客户端作用域）。
 // 断言改为三件事：模块在位、产物里确实有它、client.js 不再自带实现 —— 免得抽出去之后
 // 两边各留一份（那正是要防的漂移）。
-const weCondSrc = readFileSync(join(root, 'src', 'we-cond.js'), 'utf8');
+const weCondSrc = readFileSync(join(root, 'src', 'core', 'we-cond.js'), 'utf8');
 const bundleSrc = readFileSync(join(root, 'lib', 'client.js'), 'utf8');
 check('条件求值器已抽成独立模块并被内联（fail open）',
   /\(function weEvalCondition|function weEvalCondition\(/.test(weCondSrc)
@@ -3251,13 +3469,13 @@ check('场景就绪后回放覆盖值（无 HTML 种子通道）',
 // 用户口径：库视图只保留**顶部**返回按钮（底部那个是重复的）。
 // 计数口径：UI 重构后选择壁纸是**页内下钻视图**（不再有遮罩/弹框）⇒ closePicker
 // 只剩顶部「返回」按钮这 1 处绑定。
-// P3-11 阶段 2：库视图标记已搬到 src/picker-modal.js ⇒ 这三条文本断言跟着**所属文件**走
+// P3-11 阶段 2：库视图标记已搬到 src/picker/picker-modal.js ⇒ 这三条文本断言跟着**所属文件**走
 // （同下面诊断族那批"按所属文件分家"的口径）。计数口径仍覆盖**整个客户端半**
 // （client.js + picker-modal.js），所以在别处再加一个返回/关闭绑定照样会被判出。
-const modalSrc = readFileSync(join(root, 'src', 'picker-modal.js'), 'utf8');
+const modalSrc = readFileSync(join(root, 'src', 'picker', 'picker-modal.js'), 'utf8');
 const clientHalf = src + '\n' + modalSrc;
-// 官方侧栏接入（src/sidebar-right.js）：能力门 / 两段注册 / 模式真源的断言读它。
-const sidebarSrc = readFileSync(join(root, 'src', 'sidebar-right.js'), 'utf8');
+// 官方侧栏接入（src/ui/sidebar-right.js）：能力门 / 两段注册 / 模式真源的断言读它。
+const sidebarSrc = readFileSync(join(root, 'src', 'ui', 'sidebar-right.js'), 'utf8');
 check('库视图只留顶部返回按钮（页内下钻，无遮罩绑定）',
   (clientHalf.match(/onClick: closePicker/g) || []).length === 1
     && modalSrc.includes('we-picker__modal-foot" },'),
@@ -3291,7 +3509,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
 // ② 两页与设置页**共用同一批渲染器**（surface 档少画设置页专属分组），不许在侧栏
 // 自写一份控件；③ 页签记忆是 UI 状态（localStorage，不进 config.json）。
 {
-  const QP_TAB_ROWS = [['wallpaper', '壁纸'], ['appearance', '外观'], ['playback', '播放']];
+  const QP_TAB_ROWS = [['wallpaper', '壁纸'], ['playback', '播放'], ['appearance', '外观与玻璃']];
   // 页签栏夹在「轮播」与「底栏」之间（三个锚点都是只在对应节出现的类名）。
   const tabBarBetween = (text) => {
     const t = text.indexOf('we-tabs we-qp__tabs');
@@ -3308,14 +3526,13 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     qpSrc.includes('localStorage.getItem(QP_TAB_KEY)')
       && qpSrc.includes('localStorage.setItem(QP_TAB_KEY, id)')
       && !qpSrc.includes('setSetting("qpTab"') && !qpSrc.includes('"qpTab"'));
-  // 两页 = 设置页同名页签的同一批渲染器；侧栏不再自写控件（此前那份手写的「声音」组
-  // 已并回渲染器 —— 它的提示语当时已经和设置页不一致了）。
+  // 两页 = 设置页同名页签的同一批渲染器；声音组统一收拢至「播放」页（壁纸页不再重复渲染）。
   const sharedRenderers = (text) => text.includes('renderAppearanceTab(sidebarRenderCtx(')
     && text.includes('renderEffectsTab(sidebarRenderCtx(')
-    && (text.match(/renderAudioTab\(sidebarRenderCtx\(/g) || []).length === 2
+    && (text.match(/renderAudioTab\(sidebarRenderCtx\(/g) || []).length === 1
     && !/switchRow\(weT\("壁纸音轨"/.test(text)
     && !/SliderRow\(weT\("音量"/.test(text);
-  check('侧栏「外观」「播放」两页与设置页共用同一批渲染器（壁纸页那份声音组也已并回）',
+  check('侧栏「外观」「播放」两页与设置页共用同一批渲染器（声音统一在播放页）',
     sharedRenderers(qpSrc));
   check('negative control: 在侧栏自写一份音量行会被同一条判据判出',
     !sharedRenderers(qpSrc + '\nswitchRow(weT("壁纸音轨"), true, () => {});\n'));
@@ -3422,7 +3639,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
         })());
     }
     // ⚠️ 血泪判据：**面板渲染器必须是模块级声明**，不能是 `apply()` 里的闭包。
-    //    `src/sidebar-right.js` 是 prelude（在 `apply()` **之前**求值），它注册的渲染回调
+    //    `src/ui/sidebar-right.js` 是 prelude（在 `apply()` **之前**求值），它注册的渲染回调
     //    引用不到 apply 的作用域 ⇒ 真机上 `ReferenceError: renderUserPropsPanel is not defined`
     //    ⇒ React 卸载整棵树 ⇒ **整个页面空白**（实测复现；不是"这里不画"那种局部问题）。
     //    设置页那条路察觉不到：它经 ctx 显式收这个函数，所以只有侧栏会炸。
@@ -3568,7 +3785,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   // ③ 侧栏两页零裸写（`selection.X =` 计数为 0）。
   const PROMOTED = ['onScrim', 'onWallpaperOpacity', 'onBorder', 'onBlur', 'onWallpaperBlur',
     'onBackgroundBrightness', 'onBackgroundContrast', 'onBackgroundSaturate', 'onAccent',
-    'onGlassColor', 'onGlassAlpha', 'onGlassFidelity', 'onGlassSheenStrength', 'onChatGlassFidelity', 'onExtraGlassSelectors', 'onToggleThemeFollow'];
+    'onGlassColor', 'onGlassAlpha', 'onGlassFidelity', 'onGlassOptics', 'onGlassSheenStrength', 'onChatGlassFidelity', 'onExtraGlassSelectors', 'onToggleThemeFollow'];
   {
     // 界线判据提成命名函数：阳性侧喂真实源码（块底那个字面量就是同一份，只改了换行写法 ⇒ 不构成对照），
     // 阴性侧喂一份**改动过的源码副本** —— 删掉 `function WallpaperPicker() {` 这个界标，`compStart` 变 -1，
@@ -3581,7 +3798,12 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
         return at === -1 || at > boundary;
       });
     };
-    const notPromoted = strayProcessors(src);
+    // 2026-11-28 起这批处理器按族搬进 src/client/handlers/color-handlers.js：构建期内联在**正文之前**，
+    // 所以"在族拼文本里的位置"不再是判据。仍留在正文里的那些必须在组件之前；只在模块里声明的
+    // 天生就在组件之外 —— 只要求族里声明得到。
+    const promotedBody = readFileSync(join(root, 'src', 'client.js'), 'utf8');
+    const inBody = (n) => promotedBody.includes('const ' + n + ' = ') || promotedBody.includes('function ' + n + '(');
+    const notPromoted = strayProcessors(src).filter((n) => inBody(n));
     check('外观 / 画面处理器已提升到模块级（设置页与侧栏共用同一份实现）',
       notPromoted.length === 0, notPromoted.join(', ') || PROMOTED.length + ' 个都在组件之前');
     check('negative control: 仍住在组件里的处理器会被同一条判据判出',
@@ -3610,7 +3832,17 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       const i = posOf(n);
       return i === -1 || i > boundary;
     });
-    const stray = flagged(compStart);
+    // 2026-11-28 起玻璃预设 ctx 搬进 src/client/handlers/glass-preset-handlers.js：构建期把它内联在**正文
+    // 之前**，所以"在族拼文本里的位置"不再是判据。仍留在正文里的名字必须在组件之前；只在模块里
+    // 声明的（含 glassPresetCtx）天生就在组件之外 —— 只要求族里声明得到。
+    const fontBodyText = readFileSync(join(root, 'src', 'client.js'), 'utf8');
+    const posInBody = (n) => {
+      const a = fontBodyText.indexOf('function ' + n + '(');
+      const b = fontBodyText.indexOf('const ' + n + ' = ');
+      if (a === -1) return b;
+      return b === -1 ? a : Math.min(a, b);
+    };
+    const stray = flagged(compStart).filter((n) => posOf(n) === -1 || posInBody(n) !== -1);
     check('字体 / 主题处理器与 ctx 构造器也在模块级（组件之前声明，不再每次渲染重建）',
       stray.length === 0, stray.join(', ') || PROMOTED_FONT.length + ' 个都在组件之前');
     // 独立地板：名单空了的话上面那条 `stray.length === 0` 是**恒真**的 —— 空域上的"全部合格"
@@ -3646,7 +3878,11 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       const i = posOf(text, n);
       return i === -1 || i > boundary;
     });
-    const stray = flagged(src, compStart);
+    // 2026-11-28 起这批处理器按族搬进 src/client/handlers/library-handlers.js：构建期把它们内联在
+    // **正文之前**，于是"在正文里的位置"不再是判据（族拼文本会把模块排在正文之后）。
+    // 现在判两件：①族里声明得到（漏搬/删掉 ⇒ 判红）；②仍留在正文里的那些必须在组件之前。
+    const bodyText = readFileSync(join(root, 'src', 'client.js'), 'utf8');
+    const stray = flagged(src, compStart).filter((n) => posOf(src, n) === -1 || posOf(bodyText, n) !== -1);
     check('壁纸库 / 库视图处理器与纯常量也在模块级（组件之前声明）',
       stray.length === 0, stray.join(', ') || PROMOTED_HANDLERS.length + ' 个都在组件之前');
     // 负对照：把**真实组件内成员**喂进同一条界线，必须判得出；再把它的声明提到组件之前，
@@ -3776,7 +4012,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
 // panel-tabs 是 bundle-inline 形态：这些符号在真产物里由 settings-schema / system-fonts
 // 的内联段供给；真模块导入形态下必须当 global 预置，缺一个就是渲染期 ReferenceError。
 {
-  const sysMod = await import(pathToFileURL(join(root, 'src', 'system-fonts.js')).href);
+  const sysMod = await import(pathToFileURL(join(root, 'src', 'settings', 'system-fonts.js')).href);
   const schemaEarly = await import(pathToFileURL(join(root, 'lib', 'settings-schema.js')).href);
   Object.assign(globalThis, {
     sanitizeFamilyKey: schemaEarly.sanitizeFamilyKey,
@@ -3852,11 +4088,11 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   // 折叠逻辑（`collapsible` 短路 + aria-expanded + caret）正是本节新判据要验的东西，
   // 挂个替身等于"判据测替身"（比红更糟）。
   globalThis.sectionHead =
-    (await import(pathToFileURL(join(root, 'src', 'section-head.js')).href)).sectionHead;
+    (await import(pathToFileURL(join(root, 'src', 'ui', 'section-head.js')).href)).sectionHead;
   // 模块级重置按钮（issue #192）：同样是 panel-tabs 与 glass-panel 共用的构件，同样给**真实现**
   // —— 判据要验"每处节头都挂上了 ↺"，挂替身就等于判据测替身。
   globalThis.moduleResetButtonNode =
-    (await import(pathToFileURL(join(root, 'src', 'module-reset.js')).href)).moduleResetButtonNode;
+    (await import(pathToFileURL(join(root, 'src', 'ui', 'module-reset.js')).href)).moduleResetButtonNode;
   // ⚠️ 域模块（-appearance / -effects / -mascot）的节头调的是**薄包装** `moduleResetButton(...)`：
   //    它是 panel-tabs.js 的工厂作用域自由名字（打包后同作用域）；按文件 import 时是裸标识符
   //    ⇒ 这里同样挂**真实现**（不是替身：判据要验"每处节头都挂上了 ↺"）。
@@ -3903,8 +4139,8 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     'emit', 'setTransient', 'setSetting', 'onTogglePlay', 'onClear', 'onGroupChange', 'onNextWallpaper',
     'onToggleRotation', 'onToggleAudio', 'onVideoVolume', 'loadInventory', 'openSettingsSection',
     'renderAppearanceTab', 'renderEffectsTab', 'renderAudioTab',
-    'onAccent', 'onBlur', 'onBorder', 'onGlassAlpha', 'onGlassMaskStrength', 'onGlassColor', 'onGlassFidelity', 'onGlassSheenStrength', 'onChatGlassFidelity', 'onExtraGlassSelectors', 'onToggleThemeFollow',
-    'onScrim', 'onWallpaperBlur', 'onWallpaperOpacity',
+    'onAccent', 'onBlur', 'onBorder', 'onGlassAlpha', 'onGlassMaskStrength', 'onGlassColor', 'onGlassFidelity', 'onGlassOptics', 'onGlassSheenStrength', 'onTextShadow', 'onChatGlassFidelity', 'onExtraGlassSelectors', 'onToggleThemeFollow',
+    'onScrim', 'onWallpaperBlur', 'onWallpaperOpacity', 'onChatVeil',
     'onBackgroundBrightness', 'onBackgroundContrast', 'onBackgroundSaturate',
     // 壁纸层取景（位置 / 缩放）：侧栏「播放」档同样画这三行 ⇒ 它们也是 quick-panel.js 的
     // 自由变量（与上面同一纪律：漏一个就是渲染期 ReferenceError）。
@@ -3913,7 +4149,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // 的**自由变量** ⇒ 必须在这里当形参给（漏一个就是 ReferenceError，这正是本判据的设计）。
     // 与 QP_CTX_SETTINGS_ONLY 的分工：**侧栏档真的会画到的**由这里给真值（替身），
     // 设置页专属的（如 onFpsCap —— 帧率上限那行带 `!sidebarSurface` 门）才进占位器名单。
-    'onLeftSidebarGlass', 'onTitlebarGlass', 'onSidebarGlass',
+    'onLeftSidebarGlass', 'onTitlebarGlass', 'onComposerNative', 'onGlassBootHold', 'onSidebarGlass',
     'onSidebarCornerRadius', 'onSidebarCornerSquare', 'onSidebarFullClear',
     // #277：第三方表面实底底板（默认开）。侧栏「外观」档也画到这一行 ⇒ 它是 quick-panel
     // 的自由变量 ⇒ 必须在这里当形参给（漏一个就是 vm 求值 ReferenceError —— 这条判据
@@ -3951,7 +4187,14 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     'onPlaybackRate', 'onObjectFit', 'onFlip', 'onOpenPicker', 'setPickerOpener',
     // 侧栏壁纸档的「壁纸属性」：开关读数 / 开关动作 / 面板渲染器**都是模块级的**
     //（client.js 里的函数声明），本台把它们当自由变量带传进来 —— 与内联后的真实形态一致。
-    'userPropsPanelOpen', 'openUserPropsPanel', 'closeUserPropsPanel', 'renderUserPropsPanel'];
+    'userPropsPanelOpen', 'openUserPropsPanel', 'closeUserPropsPanel', 'renderUserPropsPanel',
+    // 删除壁纸（真删，只删自己的）：确认/说明行与两枚动作同样是 client.js 的模块级函数
+    // ⇒ 侧栏档的 QuickPanel 直接调它们 ⇒ 必须当自由变量带传（漏一个就是 ReferenceError）。
+    'renderDeleteRow', 'clearDeleteTarget', 'requestDeleteWallpaper',
+    // Prismux 对标：三态主题 / 六大基底 / Beta 内圆角 / 思考态动图 / 侧栏导入壁纸
+    'onThemeMode', 'onGlassThemeBase', 'onGlassInnerCornersBeta', 'onGlassDarkSeparate',
+    'onToggleThinkingIndicator', 'onThinkingIndicatorMode', 'onThinkingIndicatorSize', 'onThinkingIndicatorPixelCrisp',
+    'onUploadThinkingGif', 'onResetThinkingGif', 'uploadWallpaperFile'];
   const selBase = Object.assign({}, schema.DEFAULTS, {
     loaded: true, loading: false, id: 'w1', url: '/x', playing: true, videoPlaying: true,
     videoVolume: 0.5, videoAudioEnabled: false, videoError: '', type: 'video',
@@ -3978,6 +4221,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       useWeLocale: noop, useStore: () => SEL,
       liveRenderEnabled: () => false, CARD_TYPE_LABELS: { video: '视频', web: '网页', image: '图片', scene: '场景' },
       applySelection: noop, cardKeyDown: noop, playbackIsVideoLike: () => true,
+      renderDeleteRow: noop, clearDeleteTarget: noop, requestDeleteWallpaper: noop,
       playableInventory: () => [], groupWallpapers: () => [], rotationCandidates: () => [],
       emit: noop, setTransient: noop, setSetting: noop,
       onTogglePlay: noop, onClear: noop, onGroupChange: noop, onNextWallpaper: noop,
@@ -3985,12 +4229,12 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       loadInventory: noop, openSettingsSection: noop,
       renderAppearanceTab: panelMod.renderAppearanceTab, renderEffectsTab: panelMod.renderEffectsTab,
       renderAudioTab: panelMod.renderAudioTab,
-      onAccent: noop, onBlur: noop, onBorder: noop, onGlassAlpha: noop, onGlassMaskStrength: noop, onGlassColor: noop, onGlassFidelity: noop, onGlassSheenStrength: noop, onChatGlassFidelity: noop,
+      onAccent: noop, onBlur: noop, onBorder: noop, onGlassAlpha: noop, onGlassMaskStrength: noop, onGlassColor: noop, onGlassFidelity: noop, onGlassOptics: noop, onGlassSheenStrength: noop, onTextShadow: noop, onChatGlassFidelity: noop,
       onExtraGlassSelectors: noop,
-      onToggleThemeFollow: noop, onScrim: noop, onWallpaperBlur: noop, onWallpaperOpacity: noop,
+      onToggleThemeFollow: noop, onScrim: noop, onWallpaperBlur: noop, onWallpaperOpacity: noop, onChatVeil: noop,
       onBackgroundBrightness: noop, onBackgroundContrast: noop, onBackgroundSaturate: noop,
       onLayerPositionX: noop, onLayerPositionY: noop, onLayerScale: noop, onLayerReset: noop,
-      onLeftSidebarGlass: noop, onTitlebarGlass: noop, onSidebarGlass: noop,
+      onLeftSidebarGlass: noop, onTitlebarGlass: noop, onComposerNative: noop, onGlassBootHold: noop, onSidebarGlass: noop,
       // 子项「独立配置」及其参数处理器；登记表与键名生成器给**真值**
       //（与 schema 同源，来自被内联的 panel 模块作用域）—— 手抄一份就会漂。
       onToggleChildIndependent: noop,
@@ -4036,14 +4280,16 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   //    （字体表 `we-picker__font-table` 是直接 createElement，收起/展开两态都看得见）。
   //    收起态：节头「全局字体」在、字体表不在；展开态（extraState 第三位 = true）+ 总开关开
   //    ⇒ 字体表回来。两头都钉 ⇒ "收起"不是"整节没了"，判据也不是恒真。
-  check('外观档含字体节（迁移后只有侧栏有），主题 / 细节照旧',
-    ap.text.includes('主题') && ap.text.includes('细节') && ap.text.includes('全局字体')
-      && ap.shape.includes('we-picker__section-head--toggle'));
-  check('默认收起：字体节只有节头，字体表不渲染',
+  check('外观档采用 1:1 Prismux 4 分段导航（主题配色 / 玻璃圆角 / 字体排版 / Beta）',
+    ap.text.includes('主题配色') && ap.text.includes('玻璃圆角')
+      && ap.text.includes('字体排版') && ap.text.includes('Beta')
+      && ap.shape.includes('we-pmx-subtabs'));
+  check('默认主题配色子页签：字体表不渲染（分段隔离）',
     !ap.shape.includes('we-picker__font-table'));
-  const apOpen = renderTab('appearance', Object.assign({}, selBase, { fontCustom: true }), true);
-  check('展开态 + 字体自定义开 ⇒ 字体表回来（负对照 —— 收起判据不是恒真）',
-    apOpen.shape.includes('we-picker__font-table'));
+  const apOpen = renderTab('appearance', Object.assign({}, selBase, { fontCustom: true }),
+    true, false, false, false, true, true, '', false, false, 'typography');
+  check('切到字体排版子页签 + 字体自定义开 ⇒ DSHWE 5 级文字色与排版角色表都在',
+    apOpen.shape.includes('we-picker__font-table') && apOpen.text.includes('文字颜色'));
   check('播放档 = 画面 + 声音两组；准备与诊断（帧率上限档位）不画，倍速 / 适配照旧在',
     pb.text.includes('画面') && pb.text.includes('声音')
       && !pb.text.includes('无限制') && pb.text.includes('2x') && pb.text.includes('覆盖'));
@@ -4127,11 +4373,12 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
         check('壁纸档内容区非空（' + name + '）—— 列表或面板必居其一',
           hasLibrary(t) || hasPropsPanel(t), 'lib=' + hasLibrary(t) + ' panel=' + hasPropsPanel(t));
       }
-      // 入口三档都在同一位置（页签栏下方）⇒ 切到外观 / 播放档时入口照旧在，面板不画。
-      check('入口三档都在（不随页签消失、也不随下钻消失）；面板只属壁纸档',
-        hasEntry(renderTab('wallpaper', openSel)) && hasEntry(renderTab('appearance', openSel))
-          && hasEntry(renderTab('playback', openSel))
+      // 「壁纸属性」入口与面板同属壁纸档（外观 / 播放页签专注调参不占位）。
+      check('入口与面板均属壁纸档（外观 / 播放档专注调参不占位）',
+        hasEntry(renderTab('wallpaper', openSel))
           && hasEntry(renderTab('wallpaper', withCurrent('scene', 's1', 'http://x/props/tokS', false)))
+          && !hasEntry(renderTab('appearance', openSel))
+          && !hasEntry(renderTab('playback', openSel))
           && !hasPropsPanel(renderTab('appearance', openSel))
           && !hasPropsPanel(renderTab('playback', openSel)));
     }
@@ -4224,6 +4471,9 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       };
     },
     renderConfirmRow: noop,
+    // 删除壁纸（真删，只删自己的）：确认/说明行与两枚动作都是 client.js 作用域的模块函数，
+    // 本挂载台只装 quick-panel.js ⇒ 一律当形参给替身（漏一个就是 ReferenceError）。
+    renderDeleteRow: noop, clearDeleteTarget: noop, requestDeleteWallpaper: noop,
     changeUploadDir: async () => {}, changeWeAssetsDir: async () => {},
     uploadWallpaperFile: () => {}, removeUploadWallpaper: () => {},
     importPlaylistIntoDraft: () => {}, saveEditingGroup: () => {},
@@ -4305,11 +4555,11 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   };
   const textKinds = (tree) => [...new Set(treeStrings(tree))].sort();
 
-  // ── 共享地基符号的替身（src/we-base.js）──────────────────────────────────────
+  // ── 共享地基符号的替身（src/core/we-base.js）──────────────────────────────────────
   // `weClampTo` / `weNow` / `weBody` 在构建期是同一作用域里的兄弟模块符号，单文件 import 时
   // 却是**裸标识符** ⇒ 下面所有"单独 import 真模块"的腿（fx / parallax / avatar 三层）都要在
   // 运行前把这三枚补到 globalThis 上，跑完还原（别的腿可能正判"这些名字不存在"）。
-  const weBaseMod = await import(pathToFileURL(join(root, 'src', 'we-base.js')).href);
+  const weBaseMod = await import(pathToFileURL(join(root, 'src', 'core', 'we-base.js')).href);
   const stubWeBase = () => {
     const keys = ['weClampTo', 'weNow', 'weBody'];
     const prev = {};
@@ -4515,8 +4765,8 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // `PROFILE_PRESET_KEYS` 当判据：头像文件名属预设的**资产段**、`parallaxPluginDepths`
     // 属排除段，但两者都该跟着模块一起重置（重置不该留着"上次导入的头像"）。
     const missingDefault = allKeys.filter((k) => !Object.prototype.hasOwnProperty.call(schemaMod.DEFAULTS, k));
-    check('#192 模块分组：扩展 4 + 外观 6 共十组、非空、两两不相交、每键都有默认值可回写',
-      names.length === 10
+    check('#192 模块分组：扩展 5 + 外观 6 共十一组、非空、两两不相交、每键都有默认值可回写',
+      names.length === 11
       && names.every((n) => groups[n].length > 0)
       && uniq.size === allKeys.length
       && missingDefault.length === 0,
@@ -4532,7 +4782,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       'panel-tabs 源码口径');
     // 模块级 ↺ 必须**覆盖外观页签下的每个模块**（用户口径："外观下的模块也要能单独重置"）：
     // 六个外观节各有一处调用，且共用构件必须阻止冒泡（否则点 ↺ 会连带收起该节）。
-    const mrSrc = readFileSync(join(root, 'src', 'module-reset.js'), 'utf8').replace(/\r\n/g, '\n');
+    const mrSrc = readFileSync(join(root, 'src', 'ui', 'module-reset.js'), 'utf8').replace(/\r\n/g, '\n');
     const gpSrc = readFileSync(join(root, 'packages', 'glass', 'src', 'glass-panel.js'), 'utf8').replace(/\r\n/g, '\n')
       + '\n' + readFileSync(join(root, 'packages', 'glass', 'src', 'glass-presets-panel.js'), 'utf8').replace(/\r\n/g, '\n');
     // ⚠️ 刀4 之后节的渲染器搬到了 src/panel-tabs/*.js 域模块 ⇒ 扫**页签族全文**（组装点在末尾），
@@ -4573,8 +4823,9 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       + ' dup=' + tabDup.join(',') + ' uncovered=' + uncovered.join(',')
       + ' overlap=' + overlapWithExcluded.join(',') + ' stray=' + strayExcluded.join(','));
     // 面板侧：页签重置**挂在渲染点一处**（六处渲染器各挂一遍必然漏一个）。
-    const clSrc3 = readFileSync(join(root, 'src', 'client.js'), 'utf8').replace(/\r\n/g, '\n');
-    check('#192 页签重置：单一挂载点 + 关于页签不给假按钮 + 处理器在 client.js',
+    // 取文口径：客户端正文族 —— 重置节与处理器自 2026-11-28 起住 src/client/handlers/reset-and-accent-handlers.js。
+    const clSrc3 = clientText().replace(/\r\n/g, '\n');
+    check('#192 页签重置：单一挂载点 + 关于页签不给假按钮 + 处理器在客户端正文族',
       ptSrc.includes('function renderTabReset(ctx, tabId)')
       && ptSrc.includes('if (tabId === "about") return null;')
       && ptSrc.includes('renderConfirmRow(armedConfirm, token,')
@@ -4588,7 +4839,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   }
   {
     // ── #191 问题 2：连续同侧消息只在首条显示头像 ──────────────────────────────
-    const avSrc = readFileSync(join(root, 'src', 'avatar-layer.js'), 'utf8').replace(/\r\n/g, '\n');
+    const avSrc = readFileSync(join(root, 'src', 'extensions', 'avatar-layer.js'), 'utf8').replace(/\r\n/g, '\n');
     // ⚠️ 刀4 之后 `src/styles.js` 只是 31 行组装点 ⇒ 样式判据必须读**样式族全文**（styleText()）。
     const stSrc = styleText();
     check('#191/#231 头像分组：一回合一张脸 + 贴在可见行 + 续行用 visibility 隐藏（不摘节点 ⇒ 不踩回 #154）',
@@ -4619,8 +4870,11 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // 做法是"**导入时先裁再传**"（盘上那张就是裁完的方形图）⇒ 零新设置键、预览与会话天然一致。
     // 判据盯三件事：① 裁切几何只有一份实现（渲染器不自己再算一遍）；② 上传腿走既有的
     // postImageAsset（不新开第二条落盘通道）；③ 弹窗有取消路径（取消 = 不上传、撤 URL）。
-    const clSrc2 = readFileSync(join(root, 'src', 'client.js'), 'utf8').replace(/\r\n/g, '\n');
-    const eaSrc = readFileSync(join(root, 'src', 'ext-avatar.js'), 'utf8').replace(/\r\n/g, '\n');
+    // 取文口径：**客户端正文族**（正文 + src/client/*.js 助手模块，见 test/tools/src-scope.mjs）。
+    // 裁切实现 2026-11-28 起住 src/client/handlers/image-assets.js；判据管的是"这一族里有没有、是不是
+    // 唯一一份"，不是"住在哪个文件"——按单文件读会让搬家把判据静默变成恒假。
+    const clSrc2 = clientText().replace(/\r\n/g, '\n');
+    const eaSrc = readFileSync(join(root, 'src', 'extensions', 'ext-avatar.js'), 'utf8').replace(/\r\n/g, '\n');
     check('#191 上传裁切：唯一几何实现 + 走既有上传腿 + 有取消路径',
       clSrc2.includes('function avatarCropGeometry()')
       && clSrc2.includes('function cropAvatarToBlob()')
@@ -4640,10 +4894,10 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // 上面那组判据只钉"函数在不在、顺序对不对"（源码口径）。但 `parseBitmapHeaderSize`
     // 是这轮**唯一含位运算的新代码** —— 位域读错一位就会把 1024 读成 0（闸随之恒放行）。
     // 所以这里 import **真实现**、用合成的最小文件头喂它，断言的是**返回值**而不是源码形状。
-    // 之所以能这么测：`src/avatar-import.js` 是纯函数（零 DOM、零异步、零外界），
+    // 之所以能这么测：`src/extensions/avatar-import.js` 是纯函数（零 DOM、零异步、零外界），
     // 而它独立成文件的理由与 section-head / module-reset 完全相同（按文件 import 的替身
     // 必须取到真实现）。
-    const ai = await import(pathToFileURL(join(root, 'src', 'avatar-import.js')).href);
+    const ai = await import(pathToFileURL(join(root, 'src', 'extensions', 'avatar-import.js')).href);
     /** 造一个 PNG 头（89 50 4E 47 0D 0A 1A 0A + 长度 + IHDR + 宽 + 高）。 */
     const pngHead = (w, h) => {
       const b = new Uint8Array(32);
@@ -4899,7 +5153,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // ⑦ **变异负对照**（判据有牙的证据，不是恒真式）：把真实现的 `ispe` 宽度读成高度
     //    （`hit.start + 4` → `hit.start + 8`），把变异体 import 一次 —— ① 那条
     //    「4096×2048」的判据必须在这个变异体上判红。改坏了还不红，说明判据是形状死钉。
-    const aiText = readFileSync(join(root, 'src', 'avatar-import.js'), 'utf8');
+    const aiText = readFileSync(join(root, 'src', 'extensions', 'avatar-import.js'), 'utf8');
     const mutatedText = aiText.replace(
       '  const width = readU32BE(b, hit.start + 4);',
       '  const width = readU32BE(b, hit.start + 8);');
@@ -4974,11 +5228,13 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     //   ④ 自动压缩**无损优先**（PNG 排在 WebP 前面）；
     //   ⑤ 结构上不泄原始文件：上传的那份 blob 来自**裁切画布**（于是 SVG 这类"客户端收得下、
     //      宿主不认"的格式只可能以像素形态落盘，同源存储型 XSS 无从谈起）。
-    const gsrc = readFileSync(join(root, 'src', 'client.js'), 'utf8').replace(/\r\n/g, '\n');
-    const eSrc = readFileSync(join(root, 'src', 'ext-avatar.js'), 'utf8').replace(/\r\n/g, '\n');
-    // 闸的常量与探针住在 src/avatar-import.js（纯函数，上面那组判据用真字节喂它）；
+    // 取文口径：客户端正文族（正文 + src/client/*.js 助手模块）。头像裁切/确认自 2026-11-28 起
+    // 住 src/client/handlers/image-assets.js；按单文件读会让"上传的是裁切画布"这条判据在搬家后恒假。
+    const gsrc = clientText().replace(/\r\n/g, '\n');
+    const eSrc = readFileSync(join(root, 'src', 'extensions', 'ext-avatar.js'), 'utf8').replace(/\r\n/g, '\n');
+    // 闸的常量与探针住在 src/extensions/avatar-import.js（纯函数，上面那组判据用真字节喂它）；
     // 这里钉的是**接线**：client 正文有没有真的用它们、以及用的顺序对不对。
-    const aiSrc = readFileSync(join(root, 'src', 'avatar-import.js'), 'utf8').replace(/\r\n/g, '\n');
+    const aiSrc = readFileSync(join(root, 'src', 'extensions', 'avatar-import.js'), 'utf8').replace(/\r\n/g, '\n');
     const limitsInPlace = aiSrc.includes('const AVATAR_IMPORT_MAX_EDGE = 1024;')
       && aiSrc.includes('const AVATAR_IMPORT_MAX_BYTES = 4 * 1024 * 1024;');
     const headFn = aiSrc.includes('function parseBitmapHeaderSize(buffer)');
@@ -5032,7 +5288,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // 折叠三角、只剩一个 auto ⇒ 它贴在最右端。用户要的是**所有模块都长成主题那样**。
     // 于是两件事：① 节头里 ↺ 排到折叠三角**之后**（坐进原来"小绿点"那一列）；
     //            ② 有三角同排时 ↺ 不再抢剩余空间（让位给三角的 auto）。
-    const headSrc = readFileSync(join(root, 'src', 'section-head.js'), 'utf8').replace(/\r\n/g, '\n');
+    const headSrc = readFileSync(join(root, 'src', 'ui', 'section-head.js'), 'utf8').replace(/\r\n/g, '\n');
     // ⚠️ 同上：CSS 住在 src/styles/*.js 域模块里，`src/styles.js` 只是组装点 ⇒ 读样式族全文。
     const styleSrc = styleText();
     /** 节头尾部次序：标签 → 折叠三角 → ↺（正/负对照共用**这一个**函数）。 */
@@ -5166,7 +5422,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // 源码口径：这一层的要点全是"看不见的形态"（不建 DOM、只用独立属性可用量、中心对称、
     // 到位就停、系数可配、特效层不参与）。逐条钉住，改坏了当场红。
     const parSrc = readFileSync(subParallaxFile('parallax-layer.js'), 'utf8');
-    const weBaseSrc = readFileSync(join(root, 'src', 'we-base.js'), 'utf8');
+    const weBaseSrc = readFileSync(join(root, 'src', 'core', 'we-base.js'), 'utf8');
     check('parallax-layer.js 不建 DOM + 独立属性直接写位移 + 中心对称(负向) + 收敛驱动 + 特效不参与 + 帧内零测量',
       parSrc.includes("const PARALLAX_DIRECTION = -1;")
       && parSrc.includes("const PARALLAX_ATTR = 'data-we-parallax';")
@@ -5177,7 +5433,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       && parSrc.includes('const PARALLAX_BG_MIN = 0;') && parSrc.includes('const PARALLAX_BG_MAX = 10;')
       && parSrc.includes('const PARALLAX_SMOOTH_MAX = 98;')
       // 没有 DOM 的环境（无头沙箱 / SSR 探测）一律从这一个入口静默返回：body 入口是共享地基
-      // src/we-base.js 的 `weBody()`（无 DOM 一律 null），这里断言"层只经它取 body"。
+      // src/core/we-base.js 的 `weBody()`（无 DOM 一律 null），这里断言"层只经它取 body"。
       && parSrc.includes('weBody()')
       && !parSrc.includes('parallaxBody')
       && weBaseSrc.includes('function weBody()')
@@ -6122,7 +6378,8 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // 存档与面板**从此同一个单位**（0..10 / 步长 0.1，真源 = lib/settings-schema.js 的 KINDS）⇒
     // 面板不再 ×100、src/client.js 那一侧也不再 ÷100（与「暗化」「边框」那条旧口径分道扬镳）；
     // 单位仍用**裸** "%"（裸单位才有拖动期就地回显，预格式化整串拖动期数字不跟手）。
-    const clientSrcPar = readFileSync(join(root, 'src', 'client.js'), 'utf8');
+        // 取文口径：客户端正文族 —— 组件体自 2026-11-28 起住 src/client/picker-component.js。
+    const clientSrcPar = clientText();
     const pctRows = ['Chat', 'Composer', 'Sidebar', 'Bubble'].map((name) => ({
       args: ', 0, 10, 0.1, sel.parallaxUi' + name + 'Depth, onParallaxUi' + name + 'Depth',
       unit: '"%", "parallax-ui-' + name.toLowerCase() + '-depth"',
@@ -6189,7 +6446,8 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   // 事件；处理器若写成布尔形参（v）再写 v === true，那个比较**恒为假** ⇒ 勾上写不回设置（只能写
   // false，界面与存档就分叉了）。这两个键必须与 onTitlebarGlass / onPauseOnHidden 同一口径。
   {
-    const toggleSrc = readFileSync(join(root, 'src', 'client.js'), 'utf8');
+    // 取文口径：客户端正文族 —— 场景开关键处理器自 2026-11-28 起住 src/client/handlers/settings-toggle-handlers.js。
+    const toggleSrc = clientText();
     const SCENE_TOGGLES = [['onSceneAutoQuality', 'sceneAutoQuality'], ['onSceneSoftRenderPause', 'sceneSoftRenderPause']];
     // 判据做成函数，负对照喂合成文本 —— 把 (e) 换回旧的 (v) 必须判红。
     const eventShaped = (text) => SCENE_TOGGLES.every(([fn, key]) =>
@@ -6206,13 +6464,13 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   // 这一层的判据口径与视差层相反：它**要**建节点（往宿主的消息行里插），但无头沙箱里
   // 连 `document` 都没有 ⇒ 一半靠"零抛错零副作用"（开着也不许炸），一半靠**源码口径**
   // 把"只碰哪几类消息行 / 关掉怎么回原生 / 名字从哪来 / 观察者怎么早退"逐条钉住。
-  const avatarLayerMod = await import(pathToFileURL(join(root, 'src', 'avatar-layer.js')).href);
-  const extAvatarMod = await import(pathToFileURL(join(root, 'src', 'ext-avatar.js')).href);
+  const avatarLayerMod = await import(pathToFileURL(join(root, 'src', 'extensions', 'avatar-layer.js')).href);
+  const extAvatarMod = await import(pathToFileURL(join(root, 'src', 'extensions', 'ext-avatar.js')).href);
   {
     const PREV_SEL = globalThis.selection;
     const restoreWeBase = stubWeBase();
-    // 单独 import 时这两枚在**构建期**是同一作用域的兄弟模块符号（src/api-client.js 的
-    // apiUrl、src/avatar-layer.js 的默认名/头像几何）⇒ 按内联规则补替身。
+    // 单独 import 时这两枚在**构建期**是同一作用域的兄弟模块符号（src/core/api-client.js 的
+    // apiUrl、src/extensions/avatar-layer.js 的默认名/头像几何）⇒ 按内联规则补替身。
     const PREV_API_URL = globalThis.apiUrl;
     globalThis.apiUrl = (p) => '/wallpaper-engine' + String(p || '');
     let threw = '';
@@ -6261,7 +6519,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
         // ⚠️ `humanMb` 给**真实现**（不是替身）：它就是超限文案里那句 "{mb}" 的格式化器，
         // 替身会让"这个函数在产物里根本不存在"这种缺陷溜过去（ext-avatar 只在超限时调它，
         // 别的用例喂的是没有超限的 sel ⇒ 那条路覆盖不到）。
-        humanMb: (await import(pathToFileURL(join(root, 'src', 'avatar-import.js')).href)).humanMb,
+        humanMb: (await import(pathToFileURL(join(root, 'src', 'extensions', 'avatar-import.js')).href)).humanMb,
       };
       const prevFns = {};
       for (const k of Object.keys(stubs2)) { prevFns[k] = globalThis[k]; globalThis[k] = stubs2[k]; }
@@ -6333,7 +6591,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       }
     }
     // 源码口径：这一层的要点全是"看不见的形态"或"只准碰哪几类行"。逐条钉住，改坏了当场红。
-    const avSrc = readFileSync(join(root, 'src', 'avatar-layer.js'), 'utf8');
+    const avSrc = readFileSync(join(root, 'src', 'extensions', 'avatar-layer.js'), 'utf8');
     // 收窄导出面（task-17 第 56 条）：`avatarGlyphSvgString` 零跨模块按名引用 ⇒ 只删导出面。
     // 它是内置默认头像的**几何真源**（:107 声明，:164 内部使用）⇒ 本体与用法必须仍在；
     // 否则后人会把它当死代码连声明一起清掉，默认头像静默变成空 glyph。
@@ -6424,7 +6682,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       }
     }
     const mod = extAvatarMod.AVATAR_EXTENSION_MODULE;
-    const extAvSrc = readFileSync(join(root, 'src', 'ext-avatar.js'), 'utf8');
+    const extAvSrc = readFileSync(join(root, 'src', 'extensions', 'ext-avatar.js'), 'utf8');
     const wantOff = [globalThis.weT('启用自定义会话头像')];
     const wantOn = wantOff.concat(PARAMS.map((k) => globalThis.weT(k)));
     check('ext-avatar.js 可单独 import · 注册表项形状 · 关着只画总开关、开着才画两方各行与两个滑块',
@@ -6880,21 +7138,21 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
         'we-picker__current-error', 'we-picker__btn is-on', 'stub-props-panel'],
     },
     {
-      // 视频壁纸：「实时渲染诊断」**按门不画**（它只对能走实时渲染的场景 / 网页显示）。
+      // 视频壁纸：「live 诊断日志」按门不画，常规/兼容项统一收进「界面与兼容」卡片。
       fn: 'renderAdvancedTab',
       label: '（视频壁纸：诊断节按门不画）',
       mk: () => st,
-      want: ['省电', '缓存位置'],
-      wantLabels: ['紧凑布局', 'Edge 兼容', '适配目标', '最小化/切页时暂停', '使用电池时暂停', '启动时暂停'],
+      want: ['省电', '缓存位置', '界面与兼容'],
+      wantLabels: ['最小化/切页时暂停', '使用电池时暂停', '启动时暂停', '紧凑布局', 'Edge 兼容', '适配目标'],
       adv: true,
     },
     {
-      // 场景壁纸：诊断节出现，且**在最后**（缓存位置是设置行，排在诊断这类排查开关之前）。
+      // 场景壁纸：「live 诊断日志」出现在「界面与兼容」卡片的高级折叠抽屉末尾。
       fn: 'renderAdvancedTab',
       label: '（场景壁纸：诊断节出现且在最后）',
       mk: () => Object.assign({}, st, { type: 'scene', sceneLive: true, sceneLiveSrc: '/x' }),
-      want: ['省电', '缓存位置', '实时渲染诊断'],
-      wantLabels: ['紧凑布局', 'Edge 兼容', '适配目标', '最小化/切页时暂停', '使用电池时暂停', '启动时暂停', 'live 诊断日志'],
+      want: ['省电', '缓存位置', '界面与兼容'],
+      wantLabels: ['最小化/切页时暂停', '使用电池时暂停', '启动时暂停', '紧凑布局', 'Edge 兼容', '适配目标', 'live 诊断日志'],
       adv: true,
     },
   ];
@@ -7136,7 +7394,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   // ── #254 随机过场 / 随机方向：只在换层那一跳抽，池里排除硬切 ─────────────────
   // issue 的验收是统计性的（6000 次里 6 种非硬切过场各约 1000、从不含 cut、时长恒 > 0；
   // 方向 4000 次四向均匀）。这里用**真源码**装出 switchTransitionOf：常量块取自
-  // src/client.js（与界面同源），函数体取自 src/layer-core.js；再把 Math.random 换成
+  // src/client.js（与界面同源），函数体取自 src/wallpaper/layer-core.js；再把 Math.random 换成
   // 常量跑一遍，证明同一判据会判红（负对照）。
   {
     const src = clientText();
@@ -7154,7 +7412,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     check('#254 随机过场源码可装配（8 个过场 / 5 个方向）',
       ids.length === 8 && ids.includes('random') && dirs.length === 5 && dirs.includes('random'),
       '过场=[' + ids.join(',') + '] 方向=[' + dirs.join(',') + ']');
-    const coreSrc = readFileSync(new URL('../src/layer-core.js', import.meta.url), 'utf8');
+    const coreSrc = readFileSync(new URL('../src/wallpaper/layer-core.js', import.meta.url), 'utf8');
     const fnSrc = fnBody(coreSrc, 'switchTransitionOf') + '\n}'; // fnBody 切到 '\n}' 之前，补回闭合括号
     const factory = new Function('DEFAULTS', [
       'const weT = (s) => s;',
@@ -7445,181 +7703,103 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     onDraftName: noop, onRenameCommit: noop, onCancelEdit: noop, onCreate: noop,
   };
   const MORE_CASES = [
-    { fn: 'renderAppearanceTab', label: '（设置页：七节 —— 简化玻璃 + 主题预设 + 字体节头（收起），玻璃高级行已迁侧栏）', surface: 'settings',
-      // 玻璃四件套 + 雾化已归入新节「玻璃 UI」；「左侧栏液态玻璃」与它的子项也都在本节
-      //（§10.25 起）。⚠️ 本档是**设置页**：只画**简化配置 + 预设方案 + 字体节头（收起）** ——
-      //    **玻璃**高级行（独立配置层 / 胶囊细调）仍只住侧栏折叠块（边界判据翻转后双向钉住：
-      //    设置档一个「独立配置」都不许有）；**字体节**在三次修订后两档都画
-      //    （默认收起 ⇒ 本节只多一个节头，内容仍不进树）。
-      // ⚠️ `selOver` 打开宿主能力位：`sidebarPresent` + `sidebarGlass` 之后，侧栏家族与内容面
-      // 那几行才画得出来（`sidebarPresent` 为假时它们整段不渲染 —— 这正是"窗口与侧栏"那节
-      // 在没装 dsh-better-sidebar 的机器上只剩空标题的原因，§10.25 因此把它并进了「玻璃 UI」）。
+    { fn: 'renderAppearanceTab', label: '（设置页：八节 —— 主题模式 + 主题预设 + 玻璃材质 + 区域玻璃 + 低频各节，玻璃高级行已迁侧栏）', surface: 'settings',
       selOver: { sidebarPresent: true, sidebarGlass: true, thinkingGlass: true },
-      // 预设块的 ctx 替身：只给 `presets`（空清单）就够把它画出来 —— 空位虚框 + 保存行是
-      // 渲染期就存在的构件，其余处理器只在点击时才用（本用例不点）。
-      // ⚠️ **二次修订**：五个整节门在**两档都能折叠** ⇒ 用例必须**显式**给出
-      //    "这一档要展开哪几节"（`ctxFrom` 会把没给的字段填成 `noop` ⇒ `noop === true` 为假
-      //    ⇒ 被当成"收起"）。本用例 = 设置页的**默认形态**：细节 / 主题预设 / 玻璃 UI /
-      //    侧边栏圆角都展开；字体与配色那两节在本台按"收起"跑（它们各自有专门用例）。
-      //    「主题预设」并入本序列：独立节；与其他节同口径
-      //    可折叠（presetsOpen）。
-      ctxOver: { glassPresets: { presets: [] }, detailOpen: true, glassUiOpen: true, cornersOpen: true, presetsOpen: true },
-      want: ['主题', '细节', '主题预设', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      // ⚠️ 本档打开 `thinkingGlass`（上游 #134 的「思考块液态玻璃」，默认关）：原属本档的
-      //    「胶囊雾化」与「思考触发条玻璃·独立配置」都迁进侧栏折叠块了（本档不再画它们 ——
-      //    这正是"真迁移"的字面含义；侧栏展开档在下面钉它们）。
-      wantLabels: ['主题随壁纸', '边框', '预设方案', '深色单独设置', '玻璃透明度', '雾化', '遮罩浓度', '额外补雾化的选择器', '玻璃保真度', '镜面高光', '思考块液态玻璃', '表格可读底', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '第三方弹窗不透明底', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '侧栏玻璃跟随全局', '内容面玻璃·独立配置', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
-    // 设置页 · 主题预设**收起**档：不给 `presetsOpen`（ctxFrom 填 noop ⇒ 被当成收起）。
-    // 节头必须仍在（它是重新展开的唯一入口），预设网格一行都不画 —— 判据形状与「全局 UI 配色」
-    // 收起档同款（verify-client 里那条"存 0 ⇒ 色板不进树、节头仍在"的渲染侧镜像）。
+      ctxOver: { glassPresets: { presets: [] }, detailOpen: true, glassUiOpen: true, glassZonesOpen: true, cornersOpen: true, presetsOpen: true },
+      want: ['主题模式', '主题预设', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱', '预设方案', '深色单独设置', '玻璃透明度', '雾化', '玻璃保真度', '镜面高光', '思考块液态玻璃', '表格可读底', '输入框保留原生', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '侧栏玻璃跟随全局', '开屏期间不接管', '内容面玻璃·独立配置', '第三方弹窗不透明底', '遮罩浓度', '透镜折射与追光（实验）', '额外补雾化的选择器', '边框', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
     { fn: 'renderAppearanceTab', label: '（设置页 · 主题预设收起：只画节头）', surface: 'settings',
       selOver: { sidebarPresent: true, sidebarGlass: true, thinkingGlass: true },
-      ctxOver: { glassPresets: { presets: [] }, detailOpen: true, glassUiOpen: true, cornersOpen: true },
-      want: ['主题', '细节', '主题预设', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      wantLabels: ['主题随壁纸', '边框', '深色单独设置', '玻璃透明度', '雾化', '遮罩浓度', '额外补雾化的选择器', '玻璃保真度', '镜面高光', '思考块液态玻璃', '表格可读底', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '第三方弹窗不透明底', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '侧栏玻璃跟随全局', '内容面玻璃·独立配置', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
-    // 侧栏档（默认收起）：**简化配置 + 两块折叠块的头**（ADR-0008 D4）——
-    // 「详细玻璃调节」开关在（收起 ⇒ 它后面的独立配置层一行都不画）；「全局字体」节头在
-    // （收起 ⇒ 字体内容不画）。`selOver` 与设置页用例同位 ⇒ 侧栏家族开关同样画得出来。
-    // ⚠️ 起「细节 / 玻璃 UI / 侧边栏圆角」三节**在侧边栏整节默认收起** ⇒ 这三条
-    //    老用例一律把三个门播种为**展开**（`ctxOver` 那三个字段）：它们要测的是"展开后控件在
-    //    不在、接线通不通"，那是**等价前提**下的老断言，不该因为默认值变了就删/改判不在
-    //    （那会把"控件坏了"与"默认收起了"混成同一件事）。默认收敛这条**新行为**由紧随的
-    //    下面这条用例单独承担（它一个门都不给 ⇒ 新判据的"收起"分支才不会空转）。
-    // ⚠️ **没装 dsh-better-sidebar 的机器**（`sidebarPresent: false`）：内容面那组
-    //    （阅读文件页 / 编辑器 / 终端的底色与透明度）**必须仍然画得出来**。用户实测报过这次
-    //    回归：门错挂在 `sidebarPresent` 上 ⇒ 不装该插件的用户整组行一行都没有，
-    //    "阅读页底色"又一次够不着。真正的 CSS 门是 `data-we-sidebar-glass`（由
-    //    `sidebarGlass` 写，默认开），与 `sidebarPresent` 无关 —— 宿主原生右栏
-    //    （阅读文件页就在那儿）同样吃那张底板。
+      ctxOver: { glassPresets: { presets: [] }, detailOpen: true, glassUiOpen: true, glassZonesOpen: true, cornersOpen: true },
+      want: ['主题模式', '主题预设', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱', '深色单独设置', '玻璃透明度', '雾化', '玻璃保真度', '镜面高光', '思考块液态玻璃', '表格可读底', '输入框保留原生', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '侧栏玻璃跟随全局', '开屏期间不接管', '内容面玻璃·独立配置', '第三方弹窗不透明底', '遮罩浓度', '透镜折射与追光（实验）', '额外补雾化的选择器', '边框', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
     { fn: 'renderAppearanceTab', label: '（设置页 · 未安装 better-sidebar：内容面那组仍在）', surface: 'settings',
       selOver: { sidebarPresent: false, sidebarGlass: true },
-      ctxOver: { glassPresets: { presets: [] }, presetsOpen: true, detailOpen: true, glassUiOpen: true, cornersOpen: true },
-      want: ['主题', '细节', '主题预设', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      wantLabels: ['主题随壁纸', '边框', '预设方案', '深色单独设置', '玻璃透明度', '雾化', '遮罩浓度', '额外补雾化的选择器', '玻璃保真度', '镜面高光', '思考块液态玻璃', '左侧栏液态玻璃', '标题栏液态玻璃', '第三方弹窗不透明底', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '内容面玻璃·独立配置', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
-    // 同一条的另一半：`sidebarGlass` 关掉（侧栏玻璃总开关）⇒ 内容面那组也收（它的 CSS 门同源）。
+      ctxOver: { glassPresets: { presets: [] }, presetsOpen: true, detailOpen: true, glassUiOpen: true, glassZonesOpen: true, cornersOpen: true },
+      want: ['主题模式', '主题预设', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱', '预设方案', '深色单独设置', '玻璃透明度', '雾化', '玻璃保真度', '镜面高光', '思考块液态玻璃', '输入框保留原生', '左侧栏液态玻璃', '标题栏液态玻璃', '开屏期间不接管', '内容面玻璃·独立配置', '第三方弹窗不透明底', '遮罩浓度', '透镜折射与追光（实验）', '额外补雾化的选择器', '边框', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
     { fn: 'renderAppearanceTab', label: '（设置页 · 侧栏玻璃总开关关：内容面那组跟着收）', surface: 'settings',
       selOver: { sidebarPresent: false, sidebarGlass: false },
-      ctxOver: { glassPresets: { presets: [] }, presetsOpen: true, detailOpen: true, glassUiOpen: true, cornersOpen: true },
-      want: ['主题', '细节', '主题预设', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      wantLabels: ['主题随壁纸', '边框', '预设方案', '深色单独设置', '玻璃透明度', '雾化', '遮罩浓度', '额外补雾化的选择器', '玻璃保真度', '镜面高光', '思考块液态玻璃', '左侧栏液态玻璃', '标题栏液态玻璃', '第三方弹窗不透明底', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
-    // 侧栏档 · 三节**默认收敛**（一个门都不给 = 全收起）：这是用户口径要的新行为 ——
-    // 侧栏外观页打开时只剩六行节头，一屏放得下（此前「细节 + 玻璃 UI + 侧边栏圆角」要滚好几屏）。
-    { fn: 'renderAppearanceTab', label: '（侧栏档 · 三节默认收敛：只画节头）', surface: 'sidebar',
+      ctxOver: { glassPresets: { presets: [] }, presetsOpen: true, detailOpen: true, glassUiOpen: true, glassZonesOpen: true, cornersOpen: true },
+      want: ['主题模式', '主题预设', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱', '预设方案', '深色单独设置', '玻璃透明度', '雾化', '玻璃保真度', '镜面高光', '思考块液态玻璃', '输入框保留原生', '左侧栏液态玻璃', '标题栏液态玻璃', '开屏期间不接管', '第三方弹窗不透明底', '遮罩浓度', '透镜折射与追光（实验）', '额外补雾化的选择器', '边框', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
+    { fn: 'renderAppearanceTab', label: '（侧栏档 · 全节收敛：只画节头）', surface: 'sidebar',
       selOver: { sidebarPresent: true, sidebarGlass: true },
-      want: ['主题', '细节', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      wantLabels: ['主题随壁纸'] },
-    // ⚠️ 「左右拉宽、顶格」：环按**面板实测宽度**等比缩放（`ctxOver.paneWidth`）。
-    //    ⚠️ 这条必须打在 `renderMascotTab` 上 —— 吉祥物是**独立页签**，不在 `renderAppearanceTab`
-    //    里（第一版我挂错了函数，于是 items=0、判据在空转：它"红"了但红的是对象不存在，
-    //    而不是缩放不对）。本档喂宽面板 900，带 `geomProbe` ⇒ 下面那条判据**端到端**核对
-    //    "卡宽/半径/透视/立绘盒/窗口高都真的乘上了 scale" —— 只判"渲染得出"不够。
+      want: ['主题模式', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱'] },
     { fn: 'renderMascotTab', label: '（吉祥物页签 · 宽面板 900px：环按宽度等比放大）', surface: 'settings',
       ctxOver: { paneWidth: 900 }, geomProbe: 900, want: ['聊天吉祥物'] },
-    { fn: 'renderAppearanceTab', label: '（侧栏档：三节展开 + 两块折叠块默认收起）', surface: 'sidebar',
+    { fn: 'renderAppearanceTab', label: '（侧栏档：核心节展开 + 两块折叠块默认收起）', surface: 'sidebar',
       selOver: { sidebarPresent: true, sidebarGlass: true },
-      ctxOver: { detailOpen: true, glassUiOpen: true, cornersOpen: true },
-      want: ['主题', '细节', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      wantLabels: ['主题随壁纸', '边框', '玻璃透明度', '雾化', '额外补雾化的选择器', '玻璃保真度', '镜面高光', '思考块液态玻璃', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '第三方弹窗不透明底', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '侧栏玻璃跟随全局', '详细玻璃调节', '内容面玻璃·独立配置', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
-    // 侧栏档 · 「详细玻璃调节」展开（ctxOver.glassDetailOpen）：高级行全部回来 ——
-    // 胶囊细调（thinkingGlass 开 ⇒ 同门）、内容面与登记表各面的「独立配置」。
-    // `sidebarFollowGlobal` 默认开 ⇒ 「侧栏玻璃·独立配置」被跟随门收起（画出来又不生效的
-    // 旋钮是要防的），序列里没有它；内容面与跟随无关 ⇒ 照旧在场。
+      ctxOver: { detailOpen: true, glassUiOpen: true, glassZonesOpen: true, cornersOpen: true },
+      want: ['主题模式', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱', '玻璃透明度', '雾化', '玻璃保真度', '镜面高光', '思考块液态玻璃', '输入框保留原生', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '侧栏玻璃跟随全局', '开屏期间不接管', '内容面玻璃·独立配置', '详细玻璃调节', '第三方弹窗不透明底', '额外补雾化的选择器', '边框', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
     { fn: 'renderAppearanceTab', label: '（侧栏档 · 详细玻璃调节展开：高级行全部回来）', surface: 'sidebar',
       selOver: { sidebarPresent: true, sidebarGlass: true, thinkingGlass: true },
-      ctxOver: { glassDetailOpen: true, detailOpen: true, glassUiOpen: true, cornersOpen: true },
-      want: ['主题', '细节', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      wantLabels: ['主题随壁纸', '边框', '玻璃透明度', '雾化', '额外补雾化的选择器', '玻璃保真度', '镜面高光', '思考块液态玻璃', '表格可读底', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '第三方弹窗不透明底', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '侧栏玻璃跟随全局', '详细玻璃调节', '胶囊雾化', '设置窗口玻璃·独立配置', '对话框玻璃·独立配置', '思考触发条玻璃·独立配置', '浮层玻璃·独立配置', '文件预览玻璃·独立配置', '悬停卡玻璃·独立配置', '内容面玻璃·独立配置', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
-    // ⚠️ 这一条是**覆盖缺口**补上的：字体那一节的细节（颜色角色 / 排版角色 / 字体族 / 组件字体 /
-    // 字体集预设，~180 行）被 `sel.fontCustom` 挡着，而它的默认值是关 ⇒ **任何用例都没渲染过它**。
-    // 打开它才能让那些行第一次进入判据的视野（这本身是找缺陷，不只是补锚）。
-    //  迁移后这节只在侧栏档渲染 ⇒ 本档同步改 surface + `fontOpen: true`（展开）。
+      ctxOver: { glassDetailOpen: true, detailOpen: true, glassUiOpen: true, glassZonesOpen: true, cornersOpen: true },
+      want: ['主题模式', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱', '玻璃透明度', '雾化', '玻璃保真度', '镜面高光', '思考块液态玻璃', '表格可读底', '输入框保留原生', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '侧栏玻璃跟随全局', '开屏期间不接管', '内容面玻璃·独立配置', '详细玻璃调节', '胶囊雾化', '设置窗口玻璃·独立配置', '对话框玻璃·独立配置', '思考触发条玻璃·独立配置', '浮层玻璃·独立配置', '文件预览玻璃·独立配置', '悬停卡玻璃·独立配置', '第三方弹窗不透明底', '额外补雾化的选择器', '边框', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独'] },
     { fn: 'renderAppearanceTab', label: '（侧栏档 · 字体节展开 · 字体自定义开）', surface: 'sidebar',
       selOver: { fontCustom: true, sidebarPresent: true, sidebarGlass: true },
-      ctxOver: { fontOpen: true, detailOpen: true, glassUiOpen: true, cornersOpen: true, fontSet: FONTSET_STUB },
-      want: ['主题', '细节', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      wantLabels: ['主题随壁纸', '边框', '玻璃透明度', '雾化', '额外补雾化的选择器', '玻璃保真度', '镜面高光', '思考块液态玻璃', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '第三方弹窗不透明底', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '侧栏玻璃跟随全局', '详细玻璃调节', '内容面玻璃·独立配置',
+      ctxOver: { fontOpen: true, detailOpen: true, glassUiOpen: true, glassZonesOpen: true, cornersOpen: true, fontSet: FONTSET_STUB },
+      want: ['主题模式', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱', '玻璃透明度', '雾化', '玻璃保真度', '镜面高光', '思考块液态玻璃', '输入框保留原生', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '侧栏玻璃跟随全局', '开屏期间不接管', '内容面玻璃·独立配置', '详细玻璃调节', '第三方弹窗不透明底', '额外补雾化的选择器',
+        '边框', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度',
         '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独',
-        '字体自定义', '默认字体', '终端字体', '文字颜色角色', '深色单独设置', '正文', '次要文字', '弱化说明', '极小说明', '禁用 / 更弱',
+        '字体自定义', '文字阴影', '默认字体', '终端字体', '文字颜色角色', '深色单独设置', '正文', '次要文字', '弱化说明', '极小说明', '禁用 / 更弱',
         '排版角色', '只看改过的', '高级字体设置', '字体集预设'] },
-    // ⚠️ 三次修订：字体节**回到设置页** ⇒ 必须有一条**设置档展开**的用例。
-    //    为什么非有不可：上面那条设置档用例默认收起，只证明"节头在" —— 而这次改动的实质是
-    //    "设置页那份能真用"，也就是**展开后整段字体内容（~180 行）要进树**。只有节头没有内容
-    //    正是"接线断了一半"的形态（ctx 里少给一个 fontOpen / 处理器没接上），而那种形态在上面
-    //    那条收起档判据下**照样全绿**。两档同 sel 同 ctxOver，差异只该来自玻璃行（预设方案）。
     { fn: 'renderAppearanceTab', label: '（设置页 · 字体节展开 · 字体自定义开）', surface: 'settings',
       selOver: { fontCustom: true, sidebarPresent: true, sidebarGlass: true },
-      // ⚠️ 前三个门同样要显式给（二次修订后两档都可折叠；不给会被当成收起）；
-      //    「主题预设」的门（presetsOpen）同口径。
-      ctxOver: { fontOpen: true, glassPresets: { presets: [] }, detailOpen: true, glassUiOpen: true, cornersOpen: true, presetsOpen: true },
-      want: ['主题', '细节', '主题预设', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体'],
-      // ⚠️ 这条序列 = 上面设置档（收起）那 17 项玻璃标签 + 侧栏字体展开那 14 项字体标签，
-      //    **按序拼接** —— 两个来源各自都被别的用例钉住了，这里是它们的交叉验证：拼接后
-      //    逐字相等 ⇒ 设置页的字体节渲染的就是侧栏那一份同一渲染器的产物（无 surface 分支残留）。
-      wantLabels: ['主题随壁纸', '边框', '预设方案', '深色单独设置', '玻璃透明度', '雾化', '遮罩浓度', '额外补雾化的选择器', '玻璃保真度', '镜面高光', '思考块液态玻璃', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '第三方弹窗不透明底', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度', '侧栏玻璃跟随全局',
-        '内容面玻璃·独立配置',
+      ctxOver: { fontOpen: true, glassPresets: { presets: [] }, detailOpen: true, glassUiOpen: true, glassZonesOpen: true, cornersOpen: true, presetsOpen: true },
+      want: ['主题模式', '主题预设', '玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体'],
+      wantLabels: ['对话区薄纱', '预设方案', '深色单独设置', '玻璃透明度', '雾化', '玻璃保真度', '镜面高光', '思考块液态玻璃', '输入框保留原生', '左侧栏液态玻璃', '标题栏液态玻璃', '侧栏液态玻璃', '侧栏全透明', '侧栏玻璃跟随全局', '开屏期间不接管',
+        '内容面玻璃·独立配置', '第三方弹窗不透明底', '遮罩浓度', '透镜折射与追光（实验）', '额外补雾化的选择器',
+        '边框', '市场吸顶条裁掉下层内容', '市场吸顶条·渐隐宽度',
         '左侧栏 · 统一圆角', '左侧栏 · 四角单独', '右侧栏 · 统一圆角', '右侧栏 · 四角单独',
-        '字体自定义', '默认字体', '终端字体', '文字颜色角色', '深色单独设置', '正文', '次要文字', '弱化说明', '极小说明', '禁用 / 更弱',
+        '字体自定义', '文字阴影', '默认字体', '终端字体', '文字颜色角色', '深色单独设置', '正文', '次要文字', '弱化说明', '极小说明', '禁用 / 更弱',
         '排版角色', '只看改过的', '高级字体设置', '字体集预设'] },
-    // 效果页**只有一个节标签** ⇒ 节顺序钉不住它的内部结构。这里用**控件标签的有序序列**作细锚：
-    // 它同样是行为级的（对任何重构不变），却细到能看见"某一行的位置被挪了 / 被删了"。
-    { fn: 'renderEffectsTab', label: '（画面 · 设置页）', surface: 'settings', want: ['画面'],
-      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '倍速', '帧率上限', '适配', '水平翻转'] },
-    { fn: 'renderEffectsTab', label: '（画面 · 侧栏档）', surface: 'sidebar', want: ['画面'],
-      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '倍速', '适配', '水平翻转'] },
-    // 第 4 门：**效果页的实时渲染组**（`sel.type` 为场景/网页时才画；视频档一个都不出）。
-    // 这一组的标签走 `switchRow` / `ctlText` ⇒ **标签锚这次看得见**（与墙纸档的门后裸控件不同）。
+    { fn: 'renderEffectsTab', label: '（画面 · 设置页）', surface: 'settings', want: ['画面滤镜', '构图与适配', '底色与遮罩', '播放与节能'],
+      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '适配', '水平翻转', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '倍速', '帧率上限'] },
+    { fn: 'renderEffectsTab', label: '（画面 · 侧栏档）', surface: 'sidebar', want: ['画面滤镜', '构图与适配', '底色与遮罩', '播放与节能'],
+      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '适配', '水平翻转', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '倍速'] },
     { fn: 'renderEffectsTab', label: '（画面 · 场景壁纸：实时渲染组出现）', surface: 'settings',
       selOver: { type: 'scene', sceneLive: true, sceneFrameUrl: '/f.png', sceneLiveSrc: '/x' },
-      want: ['画面'],
-      // 实测：13 个标签 —— 比网页档多的两个（`出图来源` / `自定义画面`）正是**场景专属**那两行
-      // （网页壁纸没有"出图来源"这一说）。标签锚是**精确序列**判定 ⇒ 两个方向都钉住了。
-      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '场景实时渲染',
-        '启动最长等待时间', '实时渲染帧率', '自动画质', '软件渲染时暂停实时渲染', '出图来源', '自定义画面', '适配', '水平翻转'] },
+      want: ['画面滤镜', '构图与适配', '底色与遮罩', '实时渲染', '出图与抓帧'],
+      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '适配', '水平翻转', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '场景实时渲染',
+        '实时渲染帧率', '启动最长等待时间', '自动画质', '软件渲染时暂停实时渲染', '出图来源', '自定义画面'] },
     { fn: 'renderEffectsTab', label: '（画面 · 网页壁纸：实时渲染组出现）', surface: 'settings',
       selOver: { type: 'web', webLive: true, webLiveSrc: '/x' },
-      want: ['画面'],
-      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '网页实时渲染',
-        '启动最长等待时间', '实时渲染帧率', '自动画质', '软件渲染时暂停实时渲染', '适配', '水平翻转'] },
-    // 目标③ 余项 1：「实时帧」那一段（门 = gpuFrameUi.wid === sel.id && pinned —— 这一张壁纸的槽里真有帧）。
-    // 它有几行随 w/h/error/recapturing/busy 显隐的分支，全在模块级替身里，故用 globals。
+      want: ['画面滤镜', '构图与适配', '底色与遮罩', '实时渲染'],
+      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '适配', '水平翻转', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '网页实时渲染',
+        '实时渲染帧率', '启动最长等待时间', '自动画质', '软件渲染时暂停实时渲染'] },
     { fn: 'renderEffectsTab', label: '（画面 · 场景壁纸 + 本壁纸已固定实时帧）', surface: 'settings',
       selOver: { type: 'scene', sceneLive: true, sceneFrameUrl: '/f.png', sceneLiveSrc: '/x', id: 'w1' },
       globals: { gpuFrameUi: { wid: 'w1', pinned: true, w: 1920, h: 1080, busy: false, recapturing: false, error: '' } },
-      want: ['画面'],
-      // 实测 14 个：门打开后多出 `实时帧`（正好夹在 `出图来源` 与 `自定义画面` 之间）。
-      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '场景实时渲染',
-        '启动最长等待时间', '实时渲染帧率', '自动画质', '软件渲染时暂停实时渲染', '出图来源', '实时帧', '自定义画面', '适配', '水平翻转'] },
-    // 目标③ 余项 2：转码进度行的 done 态（另一态由「进行中」覆盖）。
+      want: ['画面滤镜', '构图与适配', '底色与遮罩', '实时渲染', '出图与抓帧'],
+      wantLabels: ['壁纸模糊', '亮度', '对比度', '饱和度', '适配', '水平翻转', '水平', '垂直', '缩放', '壁纸透明度', '暗化', '场景实时渲染',
+        '实时渲染帧率', '启动最长等待时间', '自动画质', '软件渲染时暂停实时渲染', '出图来源', '实时帧', '自定义画面'] },
     { fn: 'renderEffectsTab', label: '（画面 · 转码进度 done）', surface: 'settings',
       selOver: { type: 'video', transcodeState: 'working', transcodeProgress: { phase: 'done', percent: 100 } },
-      want: ['画面'],
-      // 进度行是**裸 div**（`we-picker__prog*`）⇒ 标签锚看不见，改由类名锚钉住（下面两档共用）。
+      want: ['画面滤镜', '构图与适配', '底色与遮罩', '播放与节能'],
       wantClasses: ['we-picker__prog', 'we-picker__prog-track', 'we-picker__prog-bar'],
-      // 文本锚补的正是类名锚的盲区：这一行的**五个分支只差文案**（构件完全一样）。
       wantTexts: ['即将完成…'], },
-    // 转码进度行的**进行中**态（`phase: "download"`）—— 与上面的 done 态**只差文案**（构件相同），
-    // 故由**文本锚**钉住（`weT` 在挂载台里是身份层、占位符照插 ⇒ 期望串就是面板上那一串）。
     { fn: 'renderEffectsTab', label: '（画面 · 转码进度 download 42%）', surface: 'settings',
       selOver: { type: 'video', transcodeState: 'working', transcodeProgress: { phase: 'download', percent: 42 } },
-      want: ['画面'],
+      want: ['画面滤镜', '构图与适配', '底色与遮罩', '播放与节能'],
       wantClasses: ['we-picker__prog-bar'],
       wantTexts: ['下载 ffmpeg 42%'] },
-    // 转码收尾中（`phase: "transcode"` + `finalizing`）—— 同样只差文案，由文本锚钉住。
     { fn: 'renderEffectsTab', label: '（画面 · 转码进度 transcode 收尾中）', surface: 'settings',
       selOver: { type: 'video', transcodeState: 'working', transcodeProgress: { phase: 'transcode', percent: 96, finalizing: true } },
-      want: ['画面'],
+      want: ['画面滤镜', '构图与适配', '底色与遮罩', '播放与节能'],
       wantTexts: ['收尾中…'] },
-    // 转码进行中（不带 finalizing）：文案含 `{percent}`/`{eta}` 两个插值 ⇒ 只断言构件已画出
-    // （分支确实被走到），文案留给上面的两档钉 —— 不猜插值结果。
     { fn: 'renderEffectsTab', label: '（画面 · 转码进度 transcode 进行中）', surface: 'settings',
       selOver: { type: 'video', transcodeState: 'working', transcodeProgress: { phase: 'transcode', percent: 66, eta: '' } },
-      want: ['画面'],
+      want: ['画面滤镜', '构图与适配', '底色与遮罩', '播放与节能'],
       wantClasses: ['we-picker__prog', 'we-picker__prog-bar'] },
-    // `gpuFrameUi` 的三态：错误提示行 + 两个按钮的进行中文案（都住在模块级替身里 ⇒ 用 globals）。
     { fn: 'renderEffectsTab', label: '（画面 · 抓帧出错 + 两态进行中）', surface: 'settings',
       selOver: { type: 'scene', sceneLive: true, sceneFrameUrl: '/f.png', sceneLiveSrc: '/x', id: 'w1' },
       globals: { gpuFrameUi: { wid: 'w1', pinned: true, w: 1920, h: 1080, busy: true, recapturing: true, error: '抓帧失败：超时' } },
-      want: ['画面'],
+      want: ['画面滤镜', '构图与适配', '底色与遮罩', '实时渲染', '出图与抓帧'],
       wantClasses: ['we-picker__hint'],
       wantTexts: ['抓帧失败：超时', '抓帧中…', '清除中…'] },
   ];
@@ -7740,24 +7920,13 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       const flat = JSON.stringify(tree);
       const PRESET_MARK = '保存当前为预设';
       const presetLeak = [PRESET_MARK, '预设方案'].filter((s) => flat.includes(s));
-      if ((t.want || []).includes('玻璃 UI')) {
-        //  真迁移后的 D4：**高级行（独立配置层 / 胶囊细调）只在侧栏档、且
-        // 「详细玻璃调节」展开时画**；设置档一个都不许有（它们搬走了）。预设方案相反 ——
-        // 仍只在设置档（跨面快照覆盖 + 无撤销，不进随手可点的窄面板）。
-        // 折叠态用 `ctxOver.glassDetailOpen` / `ctxOver.fontOpen` 认（默认收起 ⇒ 用例不给 = 收起）。
+      if ((t.want || []).includes('玻璃材质')) {
         const detailOpen = !!(t.ctxOver && t.ctxOver.glassDetailOpen);
         const fontOpen = !!(t.ctxOver && t.ctxOver.fontOpen);
-        // ── 整节折叠（**二次修订**：两档都能折叠，差别只在**默认值**）──────────
-        //    用户口径：侧边栏「后面三个默认隐藏」、设置页「全部开启但也支持隐藏」。
-        //    ⚠️ 默认值由**面板组件**算（`readQpOpen` / `readSavedPickerOpen`），本台是
-        //    **直接调渲染器**（隔离测试）⇒ 这里只能判"渲染器**尊重**传进来的开合"：
-        //    展开 ⇒ 节内标签必须在；收起 ⇒ 节头在（唯一入口）而节内标签一个都不许在。
-        //    "哪一档默认开、哪一档默认收"另有**源码级**判据（见本文件后面的默认值一组）——
-        //    隔离测试证明不了默认值，两件事必须分开测（这条教训来自"拉宽没生效"那次）。
-        //    探针取每节里**最靠前且不挂任何其它门**的那一个标签。
         for (const [key, secLabel, probe] of [
           ['detailOpen', '细节', '边框'],
-          ['glassUiOpen', '玻璃 UI', '玻璃透明度'],
+          ['glassUiOpen', '玻璃材质', '玻璃透明度'],
+          ['glassZonesOpen', '区域玻璃', '思考块液态玻璃'],
           ['cornersOpen', '侧边栏圆角', '左侧栏 · 统一圆角'],
         ]) {
           const on = !!(t.ctxOver && t.ctxOver[key]);
@@ -7772,11 +7941,6 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
               '节头=' + (headThere ? '在' : '缺') + ' 内容=' + (probeThere ? '泄漏:' + probe : '未画'));
           }
         }
-        // ── **两档都必须是"可折叠节头"**（二次修订的核心）────────────────────────────
-        //    旧口径是"设置页节头纯标题"，现在用户要求设置页**也支持隐藏** ⇒ 反转成：
-        //    两档的这三个节头都必须带 role=button + aria-expanded + caret（点得动、读屏能报态）。
-        //    ⚠️ 判据读**树**：只在源码里写 `collapsible = true` 而忘了传 onToggle 时，
-        //    aria-expanded 还在但点了没反应 —— 所以同时要求 `onClick` 是个函数。
         {
           const headOf = (root, label) => {
             let hit = null;
@@ -7789,7 +7953,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
             })(root);
             return hit;
           };
-          for (const secLabel of ['细节', '玻璃 UI', '侧边栏圆角', '全局 UI 配色', '全局字体']) {
+          for (const secLabel of ['玻璃材质', '区域玻璃', '细节', '侧边栏圆角', '全局 UI 配色', '全局字体']) {
             const h = headOf(tree, secLabel);
             const c = h ? String(h.props?.className || '') : '';
             const ok = !!h && c.includes('we-picker__section-head--toggle')
@@ -7929,12 +8093,8 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
 
   check('负对照：外观页侧栏档确实渲染出了内容（不是空树 ⇒ 上面的"少节数"才有意义）',
     (() => {
-      // 侧栏档画「主题 / 细节 / 侧边栏圆角 / 玻璃 UI / 全局字体 / 输入光标」**六节** —— 迁移后
-      //（2026-10 新增「侧边栏圆角」节 ⇒ 由五节变六节，与上面两组 want 同步改）
-      // 字体节的**节头**进侧栏（折叠门只收内容不收节）；设置档反而只剩四节（字体节整节不在）。
-      // ⚠️ 这个数字是**随节数变化**的：新增一节就要同步（它自己就是"节数"那条判据的负对照）。
       try { return sectionSeq(panelMod.renderAppearanceTab(ctxFrom('renderAppearanceTab', st,
-        { surface: 'sidebar', fontSet: undefined }))).length === 6; } catch { return false; }
+        { surface: 'sidebar', fontSet: undefined }))).length === 7; } catch { return false; }
     })());
 
   // ── 拆成"一节一个子渲染器"之后新增的失败模式：**节用了某个 ctx 字段却没解构它** ──
@@ -7956,7 +8116,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       'onPauseOnBattery', 'onPauseOnBlur', 'onPauseOnHidden', 'onStartPaused', 'onToggleLiveDiag', 'sel'],
     renderAppearanceTab: ['setSetting', 'officialColorOf', 'onAccent', 'onBlur', 'onBorder',
       'onCaretColor', 'onChatGlassFidelity', 'onComponentFamily', 'onComponentFont', 'onExtraGlassSelectors', 'onFontAdvanced', 'onFontResetAll',
-      'onGlassAlpha', 'onGlassColor', 'onGlassFidelity', 'onGlassSheenStrength', 'onThinkingMode', 'onTableReadability', 'onLeftSidebarGlass', 'onTitlebarGlass', 'onSidebarAlpha',
+      'onGlassAlpha', 'onGlassColor', 'onGlassFidelity', 'onGlassOptics', 'onGlassSheenStrength', 'onThinkingMode', 'onTableReadability', 'onLeftSidebarGlass', 'onTitlebarGlass', 'onSidebarAlpha',
       'onSidebarBlur', 'onSidebarColor', 'onSidebarContentAlpha', 'onSidebarContentColor',
       'onSidebarGlass', 'onThemeColor', 'onThemeColorClear', 'onThemeDarkSeparate', 'onThemeFamily',
       'onThemeSize', 'onThemeTypeOnly', 'onThemeWeight', 'onToggleFontCustom', 'onToggleThemeFollow',
@@ -8104,7 +8264,8 @@ const diagBackInMain = "disposers.push(webServer.register({ kind: 'exact', path:
 check('negative control: diag 注册回流 lib/index.js 会被判出', /path: '\/diag'/.test(diagBackInMain));
 // 自定义存储位置的目录型条目：up-dir- 前缀（用户自己的内容 / 不参与 /remove）
 check('uploads scan tags project dirs with up-dir- prefix', /id: `up-dir-\$\{name\}`/.test(hostSrc));
-check('uploads scan resolves scene.pkg for declared scene.json', /resolveSceneMainFileP\(abs, proj\.file\)/.test(hostSrc));
+check('uploads scan resolves scene.pkg for declared scene.json',
+  /resolveSceneMainFileP\(abs,\s*[^)]*proj\.file/.test(hostSrc));
 
 // ── Level E: WE 官方素材（local-assets）端点 + 目录设置 ─────────────────────
 // 契约对齐上游 renderer/src/local-assets.ts 的四种请求形；素材 fixture 是
