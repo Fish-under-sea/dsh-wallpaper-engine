@@ -33,6 +33,10 @@ const CSS_QUICK = `  /* ── Rope dock: chibi pull-cord + glass repo drawer �
   .we-rope {
     position: fixed;
     z-index: 996;
+    /* 桌面壳顶栏是一条 -webkit-app-region: drag 的拖拽区：Electron 会把这类矩形从点击区里
+       整块挖掉，叠在里面的拉绳于是没有 hover、拖不动、点不响（收起右侧工具栏时才暴露，
+       #471）。no-drag 把这块矩形挖回来 —— 拉绳本来就要接指针，不能用 initial。 */
+    -webkit-app-region: no-drag;
     width: 52px; height: 57px;
     box-sizing: border-box;
     cursor: grab;
@@ -125,6 +129,16 @@ const CSS_QUICK = `  /* ── Rope dock: chibi pull-cord + glass repo drawer �
      11pt（≈15px，仍略大于正文），行高给 1.5 免得密排发闷。pt 是绝对单位，不吃正文
      0.82em 的缩放，也不会被宿主的字号设置二次放大。 */
   .we-update-notice__callout { font-size: 11pt; line-height: 1.5; }
+  /* 「翠色晨纱(beta新外观)」那条：**从属于 ①、不单独编号**的缩进行 —— 靠缩进 + 左侧色条
+     表明层级，字号比常规条目大一档 + 加粗保持强调。强调色不写在这里 —— 它由组件以
+     --we-accent 内联绑上（全局 UI 令牌，关玻璃也照旧生效，不属于玻璃层的回退面）。 */
+  .we-update-notice__callout--accent {
+    font-size: 12pt;
+    font-weight: 600;
+    border-left: 3px solid currentColor;
+    padding-left: 8px;
+    margin: 4px 0 8px 26px;
+  }
   @media (prefers-reduced-motion: reduce) { .we-update-notice { animation: none !important; } }
 
 

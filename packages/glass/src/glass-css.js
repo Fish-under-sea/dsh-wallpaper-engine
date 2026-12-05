@@ -1,7 +1,7 @@
 /**
  * glass-css.js —— 玻璃样式表（ADR-0016 第四刀：玻璃 CSS 随包走）。
  *
- * 内容 = 原主包 styles 域模块（含已出户的 styles-sidebar.js）里的**全部玻璃段**，按原层叠顺序拼接：
+ * 内容 = 原主包 styles 域模块（含已出户的 styles-sidebar.js）里的玻璃段，按原层叠顺序拼接（下面是**当前**顺序，改动即改层叠契约）：
  *   可读性下限常量 → 玻璃域 body 变量块（地板 / follow-tint / 釉光）→ 页面玻璃总锚点（--dsw-*
  *   令牌映射 + markdown 家族）→ mica 近不透明接管 → iOS 液态玻璃（对话区 / 思考块 / composer /
  *   轨迹 / 吸顶条 / 正文原生挡）→ 左栏 / 四角圆角 / 标题栏 / better-sidebar / 官方右栏 / 内容面 →
@@ -1032,11 +1032,34 @@ const CSS_GLASS = `
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
+  /* ── 代码块吸顶条两挡（codeBannerNative / codeBannerUnstick，默认关）──────────────
+     用户口径：代码块滚动贴顶的那条标题条（宿主 .bannerWrap）要能单独退回原生。
+     ① codeBannerNative：宿主不透明底 + 摘霜 + 停掉下面那条滚动裁切动画（判据里挂 :not()）。
+     ② codeBannerUnstick：把宿主写死的 position: sticky 按回 static，标题条随内容滚走。
+     两挡互相独立、可同时开；做法与 composerNative 同形 —— 不靠关规则，而是在**同一载体**上
+     后写一条（后写胜，见上面「吸顶条重铺底板」那段），几何仍归宿主。
+     门控宽度**故意不同**：① 与吸顶条重铺同门（思考玻璃）—— 玻璃关掉时标题条本来就是宿主原样，
+     无副作用；② 只吃玻璃页门（同 composerNative）—— 默认配置（思考玻璃关）下打开也必须真不吸顶，
+     否则开关画出来点了没反应（#474 评审）。
+     原生值取宿主静态调色板（浅 neutral-bluish-50 / 深 neutral-bluish-850），与正文原生挡同组兜底。 */
+  body[data-we-code-banner-native][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+    background-color: var(--dsw-static-neutral-bluish-50, #f9fafb) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  body[data-ds-dark-theme][data-we-code-banner-native][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+    background-color: var(--dsw-static-neutral-bluish-850, #2c2c2e) !important;
+  }
+  body[data-we-code-banner-unstick][data-we-glass-page] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+    position: static !important;
+  }
   /* While the toolbar sticks, the original top edge of the backing plate
      scrolls away. Move the shared round clip to the visible edge so the
-     plate and scrolling code cannot show through the toolbar's corners. */
+     plate and scrolling code cannot show through the toolbar's corners.
+     原生挡（codeBannerNative）下停掉这条动画是**有意接受**的观感：宿主原生吸顶条本来就没有
+     这层裁切，圆角外侧透出滚过的代码就是宿主原貌 —— 用户要的正是「不要会动的圆角」。 */
   @supports (animation-timeline: view(block 0px)) and (animation-range: exit-crossing) {
-    body[data-we-glass-page][data-we-thinking-glass]:not([data-we-thinking-native])
+    body[data-we-glass-page][data-we-thinking-glass]:not([data-we-thinking-native]):not([data-we-code-banner-native]):not([data-we-code-banner-unstick])
       [data-conversation-scroll] [data-chat-flow] .md-code-block:has(> * > [data-code-block-banner]) {
       animation: we-code-block-clip auto linear both;
       animation-timeline: view(block 0px);

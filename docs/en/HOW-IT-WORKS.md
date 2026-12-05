@@ -93,6 +93,18 @@ inherit the DSH origin (it cannot call host APIs or read host storage as the app
 and pointer injection go through the renderer page's `postMessage` channel. On load failure or a stalled
 runtime the wallpaper is remembered and degrades to the legacy plain iframe (no WE API).
 
+**Clean canvases for layered images**: the host adds `crossorigin="anonymous"` to the `<img>` /
+`<video>` tags the **parser** creates in the entry HTML (the ones an author writes literally, not the
+ones JS builds), and only for references **relative to the entry directory** — root-relative,
+protocol-relative, scheme-qualified and mixed-`srcset` references are left alone, because those hosts
+do not guarantee a CORS header and adding one would stop that layer from loading at all. The wallpaper
+document is an opaque origin: without the attribute the image arrives as a no-cors response, the canvas
+is tainted, and the wallpaper's `texImage2D` upload throws `SecurityError` — layered art, parallax and
+video-texture wallpapers drop to a static frame while the one layer that uploads no external texture
+keeps moving. JS-created `new Image()` elements are armed separately by the injected shim; this rewrite
+does **not** depend on that shim and applies even when it is unavailable. Criteria and boundaries live
+in `withMediaCrossOrigin` in `lib/serve.js`.
+
 > **Payload origin (separate media origin)**: a web wallpaper's entry HTML plus all of its subresources,
 > and a scene wallpaper's `scene.pkg`, are served by a **dedicated loopback media origin** the host opens
 > itself (`GET /wallpaper-engine/media-origin`) — *not* by the plugin's HTTP routes (the app origin stays
@@ -101,7 +113,7 @@ runtime the wallpaper is remembered and degrades to the legacy plain iframe (no 
 > also keeps third-party HTML off the host origin. Scene payloads additionally gain **speed** (large
 > packages cannot fit the first-frame budget) and `scene.pkg` carries an `ETag` so rebuilds can `304`.
 > It starts **lazily**: only when the library holds a web wallpaper or a live-renderable scene. The full
-> device-form and fallback rules are in [`CODE-STRUCTURE.md`](../CODE-STRUCTURE.md) §10.
+> device-form and fallback rules live in the header comments of `lib/serve.js` and `lib/media/`.
 > **Frame cap and "it still stutters"**: the wallpaper's rAF cap is implemented by **frame skipping** —
 > every vsync is kept so the delivered frame stays phase-aligned with the display and only every n-th
 > frame reaches the page (a `setTimeout`-based cap yields 17/33/50 ms jitter, which looks worse). While
@@ -185,8 +197,7 @@ preview**, **「重新截」** and **「清除 GPU 帧」** (= `DELETE /wallpape
 This row is **not gated on the live-rendering switch**, and 「自定义画面」 is always shown; only
 「出图来源」 hides while live rendering is effective.
 
-Sampling and thresholds are constants in `src/live-layer/watch.js`; the implementation is in
-[`CODE-STRUCTURE.md`](../CODE-STRUCTURE.md) §10.
+Sampling and thresholds are constants in `src/live-layer/watch.js`; the implementation lives in the header comments of `lib/serve.js` / `lib/mp4-vfs.js`.
 ### Occlusion pause: the verdict does **not** come from events alone
 
 Pausing on occlusion is driven by `visibilitychange` / `blur` / `focus` events — and that has a hole
@@ -225,6 +236,26 @@ The write goes through the host's client `theme` service. Self-imposed rules: **
 verdict already matches**, **a manual change makes it yield**, and **no theme service ⇒ inert**.
 
 Thresholds and implementation are in `src/theme-follow.js` (`THEME_FOLLOW_LIGHT_ABOVE`).
+### Optional lens refraction and pointer light (experimental)
+
+Appearance → Glass UI → **Lens refraction and pointer light (experimental)** adds rounded refraction, narrow rim highlights and a light that follows the pointer beyond the surface edge. Off by default; turn it off if compositing or scrolling gets slow. Reduced-motion preferences disable the pointer light.
+
+The main setting is `glassOptics`; expand **Refraction and pointer light by area** to choose per surface. A surface switched off keeps its basic glass and stops receiving its own displacement map and pointer-light updates. The choices are stored as disabled overrides in `glassOpticsSurfaces` and travel with glass reset and appearance presets; older settings without overrides use every eligible surface while optics is on.
+
+The glass child owns the runtime and releases observers, timers, CSSOM rules, decoration leaves and SVG filters when disabled, unloaded, yielding to a skin or falling back to software rendering. It adds no network diagnostics. The toggle is disabled in software-rendering mode; on lower-tier GPUs the panel shows a load warning and asks for a manual per-device opt-in, kept in local storage so an imported preset cannot enable it on a device that never opted in. Unknown renderer names take the ordinary default-off path.
+
+Existing material tint and blur stay in place. Short single-line code uses a clearer lens profile on an independent background leaf (glyphs are neither filtered nor duplicated); wrapped inline code keeps the native line boxes and gets no rectangular backdrop over neighbouring prose (#197). Nested surfaces and explicit native-preserve regions are excluded.
+
+Maps are shared by geometry and kept in a bounded cache (the cap lives in `packages/glass/src/glass-optics.js`); surfaces near a scrollport edge are prepared ahead of view across frames; nested scroll refreshes only affected surfaces; pointer-only frames reuse cached rectangles and update coordinates through CSSOM; refraction stays on while scrolling. Dense inline code and animated wallpapers still pay backdrop compositing cost.
+
+```sh
+node test/verify-glass-optics.mjs
+node test/verify-glass-optics-browser.mjs   # needs Chromium / Chrome / Edge; output in .artifacts/glass-optics/
+```
+
+The browser test builds an isolated profile and synthetic content and checks carriers, wrapping fallback, native-preserve, dynamic content, visibility, lifecycle cleanup, injected allocation failure, steady pointer movement and refraction-layer alignment during nested scroll. A computed filter URL does not prove visible refraction — inspect it by eye. The comparison image contrasts the earlier local profile with the new compact one; it is not a comparison against a released build and contains no user wallpaper or chat content.
+
+![Earlier local profile and clearer small lenses](../glass-optics-comparison.png)
 ### Coexistence: glass surfaces vs. other UI plugins
 
 #### Ownership Boundaries

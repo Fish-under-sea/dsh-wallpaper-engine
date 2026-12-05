@@ -217,6 +217,14 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-glass-code-banner.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/verify-glass-boot-hold.mjs",
           "args": [],
           "tier": "hard",
@@ -274,6 +282,14 @@
           "kind": "guard",
           "npm": null,
           "file": "test/verify-extra-glass.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-glass-residue.mjs",
           "args": [],
           "tier": "hard",
           "probe": false
@@ -666,6 +682,14 @@
           "kind": "guard",
           "npm": null,
           "file": "test/verify-video-preview.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-image-preview-warm.mjs",
           "args": [],
           "tier": "hard",
           "probe": false
@@ -1286,6 +1310,14 @@
         {
           "kind": "guard",
           "npm": null,
+          "file": "test/verify-glass-code-banner.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
           "file": "test/verify-glass-boot-hold.mjs",
           "args": [],
           "tier": "hard",
@@ -1343,6 +1375,14 @@
           "kind": "guard",
           "npm": null,
           "file": "test/verify-extra-glass.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-glass-residue.mjs",
           "args": [],
           "tier": "hard",
           "probe": false
@@ -1735,6 +1775,14 @@
           "kind": "guard",
           "npm": null,
           "file": "test/verify-video-preview.mjs",
+          "args": [],
+          "tier": "hard",
+          "probe": false
+        },
+        {
+          "kind": "guard",
+          "npm": null,
+          "file": "test/verify-image-preview-warm.mjs",
           "args": [],
           "tier": "hard",
           "probe": false

@@ -39,7 +39,8 @@
  *
  * `--list` 的口径与旧 `package.json` 字符串**逐字等价**：把同组每一步渲染成
  * `node <file> <args…>` / `npm run <step>`，再用 ` && ` 连起来 —— 于是"清单有没有漂"
- * 可以拿旧字符串做一次纯文本 diff（见交付报告里的等价证明）。
+ * 可以拿旧字符串做一次纯文本 diff：把 `--list` 的输出与旧版 `package.json` 那行脚本并排比
+ * （`git show <旧 commit>:package.json` 取旧行）—— 等价证明不留在仓库外的东西里。
  */
 
 import { spawnSync } from 'node:child_process';
@@ -146,6 +147,7 @@ const VERIFY_STEPS = [
   step('test/verify-glass-compositing.mjs'),
   step('test/verify-glass-surfaces.mjs'),
   step('test/verify-glass-composer-native.mjs'),
+  step('test/verify-glass-code-banner.mjs'),
   // 开屏不接管（glassBootHold，#435）：扣留门控、两路放行、放行后重挂、dispose 复位。
   step('test/verify-glass-boot-hold.mjs'),
   // 市场吸顶条裁切（src/market-sticky.js，主包「细节」项）：直接改宿主内联样式，坏法都很安静 —— 还原误判（滚
@@ -158,6 +160,9 @@ const VERIFY_STEPS = [
   step('test/verify-glass-runtime.mjs'),
   step('test/verify-glass-runtime-browser.mjs'),
   step('test/verify-extra-glass.mjs'),
+  // 玻璃行停用后的残留回收（主包侧那张名字副本）必须覆盖玻璃层自己的 teardown：
+  // 两个 bundle 各写一半名字，副本这一半没有判据就会漂（停用行后残留，只剩刷新才好）。
+  step('test/verify-glass-residue.mjs'),
   step('test/verify-package-files.mjs'),
   step('test/verify-package-publish.mjs'),
   step('test/verify-deployment.mjs'),
@@ -223,6 +228,8 @@ const VERIFY_STEPS = [
   step('test/verify-url-import-route.mjs'),
   // 方向筛选（#304）：图片文件头 / MP4 tkhd 的宽高解析（合成夹具，不读真实媒体）。
   step('test/verify-media-size.mjs'),  step('test/verify-video-preview.mjs'),
+  // #469 图片缩略图闲时预热：双队列让路 / 串行呼吸 / 冷却 / env 逃生口 / 接线（同 image-preview 语义相邻）。
+  step('test/verify-image-preview-warm.mjs'),
   step('test/verify-asset-paths.mjs'),
   step('test/verify-settings-schema-exports.mjs'),
   // ADR-0014 S3/S5 的四条新判据（P2-5b）。全部 hard：
