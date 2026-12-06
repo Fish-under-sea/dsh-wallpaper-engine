@@ -12,6 +12,30 @@
  *   4) hooks 仍长在组件里（不使用任何模块级可变状态以外的捕获）—— 搬家不改变渲染身份：
  *      每次渲染仍是同一个函数对象（不在渲染里重建）。
  */
+// ── 纯派生单槽缓存 ─────────────────────────────────────────────────────────
+// 组件体每次 emit（改设置 / 搜索每键 / 切壁纸 / 2s 工坊轮询 / applySelection 风暴）都会
+// 重跑下面这几个 O(库存) 派生，而它们只依赖 inventory 的数组引用（loadInventory 是整体替换
+// 数组，不是原地改）与当前筛选值 ⇒ 按引用缓存一次即可。单槽：两个调用方交替传不同输入时
+// 退化为不缓存，正确性不受影响。
+let folderOptionsCache = null;
+function folderOptionsOf(folders) {
+  const c = folderOptionsCache;
+  const len = folders ? folders.length : 0;
+  if (c && c.folders === folders && c.len === len) return c.value;
+  const value = flattenWallpaperFolders(folders, 0, []);
+  folderOptionsCache = { folders, len, value };
+  return value;
+}
+let uploadedListCache = null;
+function uploadedListOf(list) {
+  const c = uploadedListCache;
+  const len = list ? list.length : 0;
+  if (c && c.list === list && c.len === len) return c.value;
+  const value = list.filter((w) => isUploadedWallpaper(w) && !isDirWallpaper(w));
+  uploadedListCache = { list, len, value };
+  return value;
+}
+
 function WallpaperPicker() {
   useWeLocale(); // 设置页壁纸库：语言切换 → 整棵选择器（含 render* 渲染器）重渲染
   const sel = useStore();
@@ -184,7 +208,10 @@ function WallpaperPicker() {
   // ── 页签状态：调节面板分六个页签（壁纸库/外观/播放/系统/扩展/关于 —— 前四个由原六域
   //    合并，「扩展」「关于」后加），每份实例独立记忆（设置页与仓库抽屉互不影响）；只存
   //    localStorage，不进 config.json。useState 必须在下方早退分支之前调用（Rules of Hooks）。 ──
-  const [activeTab, setActiveTab] = React.useState(() => resolvePickerTab(readSavedPickerTab()));
+  // #496 第一刀：初始页签不再直接读记忆，走 src/client/picker-tabs.js 的 pickerInitialTab() ——
+  //   它在返回前结算「上次挂载有没有画完」，没画完的页这一轮不自动进（并把记忆改写过去），
+  //   否则每次启动都会撞同一面墙（#496 的无限卡死）。逻辑住那个文件，这里只留接线。
+  const [activeTab, setActiveTab] = React.useState(() => pickerInitialTab());
   const switchTab = (id) => {
     // 校验走**可见页签表**（不是 PICKER_TABS）：子包浏览器半边缺席时被 gate 掉的页签不该再能被
     // 切进去（那正是"点进一块空面板"的来源）。
@@ -196,6 +223,9 @@ function WallpaperPicker() {
     setTransient("pickerDraft", false);
     // 「关于」页才去问 star 数（TTL 内是空操作）：别的页签一次网络都不发。
     if (id === "about") loadStarCount(false);
+    // 标记要在 setActiveTab 之前写：这一次渲染就是"挂载开始"，写晚了（放到 effect 里）
+    // 等于等页面先卡死再说 —— 那时主线程已经没法执行这句话了。
+    beginPickerTabMount(id);
     setActiveTab(id);
     try { localStorage.setItem(PICKER_TAB_KEY, id); } catch { /* ignore */ }
   };
@@ -214,6 +244,29 @@ function WallpaperPicker() {
     if (!visibleTabs.length || visibleTabs.some((t) => t.id === activeTab)) return;
     switchTab(visibleTabs[0].id);
   }, [activeTab, components]);
+
+  // #496 第一刀：首帧真的画出来之后才清「挂载中」标记（双 rAF = 等这一帧提交并上屏）。
+  //   主线程若在这一帧里被卡死，这个 effect 永远跑不到 ⇒ 标记留下 ⇒ 下次启动结算成「没画完」。
+  //   没有 rAF（隔离测试 / 非常规环境）时直接清：看门狗不能因为环境不同就永远报警。
+  React.useEffect(() => {
+    let first = 0;
+    let second = 0;
+    const done = () => endPickerTabMount(activeTab);
+    if (typeof requestAnimationFrame === "function") {
+      first = requestAnimationFrame(() => { second = requestAnimationFrame(done); });
+    } else {
+      done();
+    }
+    return () => {
+      if (first && typeof cancelAnimationFrame === "function") cancelAnimationFrame(first);
+      if (second && typeof cancelAnimationFrame === "function") cancelAnimationFrame(second);
+      // 切页签 / 卸载时把**这一页**的挂号补摘一次：正常路径上它早被双 rAF 摘掉了，这里只兜
+      // 「两次切页签间隔不到两帧」和「面板卸载在首帧之前」两种窄情况 —— 不补的话它们会留成
+      // 假阳性（下次启动误判"上次没画完"）。摘的是当前页签，不是新页签：新页签的标记刚由
+      // switchTab 写入，清它等于看门狗没上班。
+      endPickerTabMount(activeTab);
+    };
+  }, [activeTab]);
 
   // ── 外观页各节的折叠态（本档 = 设置页）──────────────────────────────────────────
   //    用户口径（二次修订）：「设置页则是**全部开启**但也支持隐藏」⇒
@@ -296,11 +349,18 @@ function WallpaperPicker() {
   }, [pickerCodeWrap]);
 
   // 本机字体清单的触发点**两处都有**（三次修订）：切到「字体与排版」子页签或展开字体节即预拉系统字体清单。
+  const pickerFontUiActive = activeTab === "appearance"
+    && (pickerAppearanceSubTab === "typography" || (pickerFontOpen && sel.fontCustom));
   React.useEffect(() => {
-    if (activeTab === "appearance" && (pickerAppearanceSubTab === "typography" || (pickerFontOpen && sel.fontCustom))) {
+    if (pickerFontUiActive) {
       ensureSystemFonts(false);
     }
-  }, [activeTab, pickerAppearanceSubTab, pickerFontOpen, sel.fontCustom]);
+  }, [pickerFontUiActive]);
+  // #506：字体节卸载或设置窗关闭时显式暂停字体可用性探测（保留已测进度，重开时从断点续跑）。
+  React.useEffect(() => {
+    if (!pickerFontUiActive || typeof acquireFontProbeLease !== "function") return undefined;
+    return acquireFontProbeLease();
+  }, [pickerFontUiActive]);
 
   // 侧栏深链（快捷播放面板底栏的「更多外观设置 ›」/「更多播放设置 ›」）：请求"打开
   // 设置页后停在哪一页"。打开对话框由 src/ui/sidebar-right.js 的 DOM 路径负责，这里只管
@@ -327,6 +387,120 @@ function WallpaperPicker() {
   // （首窗 + 零占位），测量 effect 随 tag 进 deps 立刻跟上。
   const pickerGridRef = React.useRef(null);
   const pickerRootRef = React.useRef(null);
+  const settingsScrollerRef = React.useRef(null);
+  const [canScrollDown, setCanScrollDown] = React.useState(false);
+  // #500：设置窗口内容比可视区域高时，宿主滚动容器常不显滚动条且无下滚提示，
+  // 导致下方分组（如「系统 → 省电 → 启动时暂停」）完全不可见。
+  // 这里沿 .we-picker 向上寻找真实滚动容器，打上 data-we-settings-scroller="1"
+  // 让可见滚动条样式生效，并在还有下方内容时展示可点击的底部下滚提示条。
+  React.useEffect(() => {
+    const root = pickerRootRef.current;
+    if (!root || typeof window === "undefined") {
+      setCanScrollDown(false);
+      return undefined;
+    }
+    const isScrollableNode = (node) => {
+      if (!node || node === document.documentElement) return false;
+      try {
+        const cs = typeof window.getComputedStyle === "function" ? window.getComputedStyle(node) : null;
+        const oy = cs && cs.overflowY ? cs.overflowY : "";
+        if (oy === "auto" || oy === "scroll" || oy === "overlay") return true;
+        return typeof node.scrollHeight === "number" && typeof node.clientHeight === "number"
+          && node.clientHeight > 0 && node.scrollHeight > node.clientHeight + 2;
+      } catch { return false; }
+    };
+    const findScroller = () => {
+      let node = root.parentElement;
+      let fallback = null;
+      while (node && node !== document.body) {
+        if (!fallback && node.getAttribute && node.getAttribute("data-slot") === "settings.section") fallback = node;
+        if (isScrollableNode(node)) return node;
+        if (node.getAttribute && node.getAttribute("role") === "dialog") break;
+        node = node.parentElement;
+      }
+      return fallback || root.parentElement || null;
+    };
+    let activeScroller = null;
+    let scrollRaf = 0;
+    // 滚动热路径只算几何：不再每个 scroll 事件都走一遍祖先链 + getComputedStyle
+    //（那等于每帧一次强制样式解析）。容器本身很稳定，只在初始化 / resize / RO 时重找。
+    const applyHasMore = () => {
+      const hasMore = Boolean(activeScroller
+        && typeof activeScroller.scrollHeight === "number"
+        && typeof activeScroller.clientHeight === "number"
+        && activeScroller.clientHeight > 0
+        && (activeScroller.scrollHeight - (activeScroller.scrollTop || 0) - activeScroller.clientHeight > 12));
+      setCanScrollDown((prev) => (prev === hasMore ? prev : hasMore));
+    };
+    const onScroll = () => {
+      if (scrollRaf) return;
+      if (typeof requestAnimationFrame !== "function") { applyHasMore(); return; }
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        applyHasMore();
+      });
+    };
+    /** 重找滚动容器（只在初始化 / resize / ResizeObserver 时调用；滚动事件不调用它）。 */
+    const measureScroll = () => {
+      const sc = findScroller();
+      if (sc !== activeScroller) {
+        if (activeScroller) {
+          try {
+            activeScroller.removeEventListener("scroll", onScroll);
+            if (activeScroller.removeAttribute) activeScroller.removeAttribute("data-we-settings-scroller");
+          } catch { /* ignore */ }
+        }
+        activeScroller = sc;
+        settingsScrollerRef.current = sc;
+        if (activeScroller) {
+          try {
+            if (activeScroller.setAttribute) activeScroller.setAttribute("data-we-settings-scroller", "1");
+            activeScroller.addEventListener("scroll", onScroll, { passive: true });
+          } catch { /* ignore */ }
+        }
+      }
+      applyHasMore();
+    };
+    measureScroll();
+    let rafId = 0;
+    if (typeof requestAnimationFrame === "function") {
+      rafId = requestAnimationFrame(measureScroll);
+    }
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measureScroll) : null;
+    if (ro) {
+      ro.observe(root);
+      if (activeScroller) ro.observe(activeScroller);
+    }
+    window.addEventListener("resize", measureScroll);
+    return () => {
+      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      if (scrollRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(scrollRaf);
+      if (ro) ro.disconnect();
+      window.removeEventListener("resize", measureScroll);
+      if (activeScroller) {
+        try {
+          activeScroller.removeEventListener("scroll", onScroll);
+          if (activeScroller.removeAttribute) activeScroller.removeAttribute("data-we-settings-scroller");
+        } catch { /* ignore */ }
+      }
+      if (settingsScrollerRef.current === activeScroller) settingsScrollerRef.current = null;
+    };
+  }, [
+    sel.loaded, Boolean(sel.inventory && sel.inventory.error), activeTab, pickerAppearanceSubTab,
+    sel.pickerOpen, pickerFontOpen, pickerUiColorOpen, pickerDetailOpen,
+    pickerGlassUiOpen, pickerGlassZonesOpen, pickerCornersOpen, pickerPresetsOpen,
+  ]);
+  const onScrollDownCue = () => {
+    const sc = settingsScrollerRef.current;
+    if (!sc) return;
+    const step = Math.max(160, Math.round((sc.clientHeight || 320) * 0.65));
+    try {
+      if (typeof sc.scrollBy === "function") sc.scrollBy({ top: step, behavior: "smooth" });
+      else sc.scrollTop = (sc.scrollTop || 0) + step;
+    } catch {
+      try { sc.scrollTop = (sc.scrollTop || 0) + step; } catch { /* ignore */ }
+    }
+  };
   // ── 吉祥物 3D 环的「面板宽度」（「左右拉宽、顶格」）──────────────────────
   // 环要随可用宽度等比放大才填得满，而**渲染器是纯函数、拿不到宽度** ⇒ 在这里量一次、
   // 经 ctx 的 `paneWidth` 传下去（渲染器量不到时退回 scale=1，见 panel-tabs 的 SCALE）。
@@ -379,7 +553,7 @@ function WallpaperPicker() {
   // WE「已安装」文件夹：摊平成一维选项（层级用 depth 表达），并取当前选中夹子的成员集。
   // 选中的夹子**已经不在**宿主清单里（用户在 WE 里删了/改名了）⇒ 按「全部」处理 ——
   // 否则下拉会停在一个不存在的 id 上、网格永远空着，而用户看不出是为什么。
-  const folderOptions = flattenWallpaperFolders(sel.inventory.folders, 0, []);
+  const folderOptions = folderOptionsOf(sel.inventory.folders);
   const activeFolder = folderOptions.find((folder) => folder.id === sel.folderFilter) || null;
   const folderFilter = activeFolder ? activeFolder.id : "all";
   const folderWallpaperIds = activeFolder ? activeFolder.wallpaperIds : null;
@@ -405,7 +579,7 @@ function WallpaperPicker() {
   // aspect-ratio cards with overlapping rows don't fit the fixed-pitch model).
   const cdMode = sel.pickerLayout === "classic";
   const current = list.find((w) => w.id === sel.id) || null;
-  const uploadedList = list.filter((w) => isUploadedWallpaper(w) && !isDirWallpaper(w));
+  const uploadedList = uploadedListOf(list);
   const groups = sel.rotationGroups;
   const group = activeRotationGroup();
   const candidates = rotationCandidates();
@@ -477,7 +651,8 @@ function WallpaperPicker() {
       onToggleUiColorCustom, onUiColorElement,
       onGlassSurfacePolicy, surfaceStatus: weGlassSurfaceStatus(),
       onGlassOpticsSurface,
-      onChatVeil, onThemeMode, onGlassThemeBase, onGlassInnerCornersBeta,
+      onChatVeil, onThemeMode, onGlassThemeBase, onGlassInnerCornersBeta, onGlassBetaStatusDock,
+      onGlassSettingsCardsClear,
       onToggleThinkingIndicator, onThinkingIndicatorMode, onThinkingIndicatorSize, onThinkingIndicatorPixelCrisp,
       onUploadThinkingGif, onResetThinkingGif,
       officialColorOf, onAccent, onScrim, onCapsuleBlur, onCapsuleColor, onBlur, onBorder, onCaretColor, onChatGlassFidelity, onComponentFamily, onComponentFont, onExtraGlassSelectors, onFontAdvanced, onFontResetAll, onGlassAlpha, onGlassMaskStrength, onGlassColor, onGlassDarkSeparate, onGlassFidelity, onGlassOptics, onGlassGlareShape, onGlassGlareScale, onGlassGlareBrightness, onGlassSheenStrength, onGlobalFamily, onLeftSidebarGlass, onTitlebarGlass, onComposerNative, onCodeBannerNative, onCodeBannerUnstick, onGlassBootHold, onRefreshSystemFonts, onSidebarAlpha, onSidebarBlur, onSidebarColor, onSidebarContentAlpha, onSidebarContentColor, onSidebarCornerRadius, onSidebarCornerSquare, onSidebarFollowGlobal, onSidebarGlass, onSidebarFullClear, onFloaterSolidBase, onMarketStickyClip, onMarketStickyFade, onThemeColor, onThemeColorClear, onThemeDarkSeparate, onThemeFamily, onThemeSize, onThemeTypeOnly, onThemeWeight, onThinkingMode, onTableReadability, onTextShadow, onToggleFontCustom, sel,
@@ -534,7 +709,12 @@ function WallpaperPicker() {
   };
   const tabIdx = Math.max(0, visibleTabs.findIndex((t) => t.id === activeTab));
 
-  return React.createElement("div", { className: "we-picker", "data-we-cards": sel.pickerLayout, ref: pickerRootRef },
+  return React.createElement("div", {
+    className: "we-picker",
+    "data-we-cards": sel.pickerLayout,
+    "data-we-settings-cards-clear": sel.glassSettingsCardsClear === true ? "" : undefined,
+    ref: pickerRootRef,
+  },
     // ── Card header (mirrors the skin-center's pluginCard header): plugin
     //    name + live wallpaper count badge + description. ──
     React.createElement("div", { className: "we-picker__card-head" },
@@ -553,7 +733,14 @@ function WallpaperPicker() {
           width: "calc((100% - 6px) / " + visibleTabs.length + ")",
           transform: "translateX(" + tabIdx * 100 + "%)",
         },
-      }),
+      },
+        React.createElement("span", {
+          // key 跟着页签索引变 ⇒ 换页签时这个节点重建，CSS 形变动画随之重播
+          //（移动中拉伸、到位收拢）。父元素的平移过渡不受影响。
+          key: tabIdx,
+          className: "we-tabs__pill-fill",
+        }),
+      ),
       visibleTabs.map((t) => React.createElement("button", {
         key: t.id,
         type: "button",
@@ -614,5 +801,13 @@ function WallpaperPicker() {
             })
           : null,
       )),
+    canScrollDown && React.createElement("div", { className: "we-picker__scroll-cue" },
+      React.createElement("button", {
+        type: "button",
+        className: "we-picker__scroll-cue-btn",
+        onClick: onScrollDownCue,
+        title: weT("点击向下滚动查看下方隐藏的设置分组"),
+      }, weT("↓ 还有更多设置，向下滚动")),
+    ),
   );
 }

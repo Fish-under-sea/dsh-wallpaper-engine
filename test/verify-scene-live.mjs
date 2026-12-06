@@ -414,7 +414,7 @@ check('host can reveal a ready fallback without a live heartbeat',
     frameElement: { classList: { add: (name) => frameClasses.add(name), remove: (name) => frameClasses.delete(name) } },
   };
   const host = { appendChild: (frame) => frames.add(frame) };
-  runInNewContext(pageJs.replace('import.meta.url', JSON.stringify(pathToFileURL(join(pageDir, 'renderer.js')).href)), {
+  runInNewContext(pageJs.replaceAll('import.meta.url', JSON.stringify(pathToFileURL(join(pageDir, 'renderer.js')).href)), {
     WebWallGL: { createScene: () => inst, httpSource: (url) => url },
     location: { search: '?src=first&mediaBase=http://fixture', href: 'http://fixture/' },
     document: {
@@ -1145,12 +1145,12 @@ console.log('Level C4 — 壁纸媒体源（真实 loopback 监听）');
         'status=' + fenced.status + ' body=' + fencedBody.slice(0, 32));
       const off = await fetch(base + '/wallpaper-engine/media-status', { cache: 'no-store' });
       check('媒体源只服务 /scene-files（其它路径 404）', off.status === 404, 'status=' + off.status);
-      // ── 隐藏耦合：**mediaBase 同时是诊断信标的 origin** ─────────────────────────
-      // 渲染页的 reportDiag() 打的是 `{mediaBase origin}/diag`（根路径，见 routes/diag.js
-      // 引的 Kg()）。场景壁纸的 mediaBase 改成指向本媒体源之后，这个根路径若不在媒体源上
-      // 也有落点，"大场景 pkg 首帧超时"时渲染页的告警会以 404 **静默丢掉** —— 而那正是
-      // 排查现场唯一的内窗。所以这里对**真实 socket** 打一发信标，并要求它出现在
-      // `/diag-log` 的**同一份**环形缓冲里（不是另起一份）。
+      // ── 兼容通道：**媒体源根路径 `/diag`** ──────────────────────────────────
+      // 新渲染页已经改打 `${BASE}/diag`（应用源，issue #507）；但升级瞬间还挂着的
+      // 旧渲染页仍按 `{mediaBase origin}/diag`（根路径）上报，场景壁纸的 mediaBase 又
+      // 曾指向本媒体源 —— 这个根路径若不在媒体源上也有落点，"大场景 pkg 首帧超时"时
+      // 旧页面的告警会以 404 **静默丢掉**。所以这里对**真实 socket** 打一发信标，并要求
+      // 它出现在 `/diag-log` 的**同一份**环形缓冲里（不是另起一份）。
       const beaconMsg = 'verify-scene-live: media-origin diag sink';
       const beacon = await fetch(base + '/diag?msg=' + encodeURIComponent(beaconMsg) + '&lvl=warn', { cache: 'no-store' });
       check('媒体源根路径 /diag 可达并收下信标（204）', beacon.status === 204, 'status=' + beacon.status);
@@ -1725,7 +1725,18 @@ const clientChecks = [
   // 帧率取证（「限了 30 还卡」时唯一能分清「壁纸自身掉帧」与「整页掉帧」的手段）
   ['live fps probe reports ui / web / rnd to the diag channel',
     liveSrc.includes('function reportLiveFps') && liveSrc.includes('"live-fps"')
-      && liveSrc.includes('function takeUiFps') && liveSrc.includes('wstate.webFps')],
+      && liveSrc.includes('function sampleUiFps') && liveSrc.includes('wstate.webFps')],
+  // UI fps 探针**按需开窗**、不许常驻：诊断每 5 秒才一条，常驻 rAF 链会让 live
+  // 期间主线程永不进入长 idle（旧实现每帧只做 `frames += 1`，且 takeUiFps 每拍清零、
+  // 中间 4 拍的计数攒了又清）。判据针对**代码**：先剥注释。
+  ['ui fps probe is windowed (no常驻 rAF) and stopped with the watch',
+    !/function startUiFpsProbe/.test(stripComments(liveSrc))
+      && !/function takeUiFps/.test(stripComments(liveSrc))
+      && /function sampleUiFps/.test(stripComments(liveSrc))
+      && /setTimeout\(uiFpsFinish,\s*UI_FPS_WINDOW_MS\)/.test(stripComments(liveSrc))
+      && /stopUiFpsProbe\(\)/.test(liveSrc)
+      // 采样窗收口后不许再重挂 rAF（否则等于换了个地方常驻）
+      && /if \(uiFpsResolve\) uiFpsRaf = requestAnimationFrame\(tick\)/.test(stripComments(liveSrc))],
   // 网页壁纸的入口仍从 host 给的 webLiveSrc 出发（**绝对 URL 是本机主路径**，见 #419 块：
   // 远程页面才剥成相对路径）。
   ['web live src is derived from the host-provided webLiveSrc', liveSrc.includes('const webEntry = String(selLike.webLiveSrc || "")')
@@ -3714,76 +3725,53 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     tabsSrc.includes('sidebarSurface ? onPickWallpaper : onOpenPicker')
       && /}, sidebarSurface \? weT\("[^"]+"\) : weT\("[^"]+"\)\),/.test(tabsSrc)
       && qpSrc.includes('onPickWallpaper: () => switchQpTab("wallpaper")'));
-  // ── 侧栏壁纸档的「壁纸属性」（用户口径：属性要在侧栏里调，不要跳设置页）──────
-  // 交互口径 = **页内下钻**：点入口把壁纸页内容区整区换成属性面板（列表让位），
-  // 顶部「返回」/ 再点一次入口退出 —— 与设置页库视图那套下钻同一形态（那里是
-  // pickerOpen 顶掉 renderActiveTab）。面板本体与设置页**共用同一个开关与同一个
-  // 渲染器**（`propsPanelOpen` / `renderUserPropsPanel`），不许在侧栏另存一份。
+  // ── 侧栏壁纸档的二级档（#503）：壁纸库 / 创意工坊 / 壁纸属性 ─────────────────
+  // 交互口径 = **分段导航**（把「外观与玻璃」那套 bar 推广过来）：三档常驻在页签栏下方，
+  // 点哪档画哪档 —— 「创意工坊」不再是一枚把内容区换掉的按钮，属性面板也不再靠"再点一次
+  // 收起"退出。面板本体与设置页**共用同一个开关与同一个渲染器**（`propsPanelOpen` /
+  // `renderUserPropsPanel`），不许在侧栏另存一份 —— 这条不变量不变。
   {
-    // ① 入口在**页签栏下方**、独占整行、无背景（用户口径）。
+    // ① 源码级：档表、共用构件、旧的按钮式入口**真的搬走了**。
     {
-      // 锚点顺序：页签栏 → 入口 → **内容区**。⚠️ 内容区锚点不能用 `const tabBodyClass`
-      //（那句在组件顶部声明，索引反而比页签栏更靠前），要用它被当作 render 参数的落点。
-      const btnBelowTabs = (text) => {
-        const tabs = text.indexOf('we-tabs we-qp__tabs');
-        const btn = text.indexOf('we-qp__propsbtn');
-        const area = text.indexOf('className: tabBodyClass');
-        return tabs !== -1 && btn !== -1 && area !== -1 && tabs < btn && btn < area;
-      };
-      check('「壁纸属性」入口在页签栏下方、内容区之前（三档同一位置）', btnBelowTabs(qpCode));
-      check('negative control: 把入口挪到页签栏之上会被同一条判据判出',
-        !btnBelowTabs('we-qp__propsbtn … we-tabs we-qp__tabs … const tabBodyClass'));
-      /** `.we-qp__propsbtn` 的**任意**规则（含 is-on / @supports 各态）里声明过透明边框吗。
-       *  按"声明过没有"判，而不是"最后一条是什么"：级联里最后一条会被 is-on 那条盖住，
-       *  于是"注入透明边框"这种变异反而判不出来（负对照会假红，实测踩过）。 */
-      const declaresTransparentBorder = (styles) =>
-        /\.we-qp__propsbtn(?:[^{}]*)\{[^}]*border-color:\s*transparent/.test(styles);
-      // 用户口径（最终版）：整行、**保留边框**、文字居中、字号与页签标签一致（12px）。
-      // 判据只写一次（命名谓词），正判据与负对照调同一个 —— 负对照喂变异输入。
-      const entryStyled = (styles, code) => code.includes('we-picker__btn we-qp__propsbtn')
-        && /\.we-qp__propsbtn \{[^}]*width: 100%/.test(styles)
-        && /\.we-qp__propsbtn \{[^}]*justify-content: center/.test(styles)
-        && /\.we-qp__propsbtn \{[^}]*font-size: 12px/.test(styles)
-        && /\.we-tabs__tab \{[^}]*font-size: 12px/.test(styles)
-        // 边框：所有 .we-qp__propsbtn 规则里**最后**声明的 border-color 不能是透明
-        //（要按级联判最后一处——`@supports` 那条就是靠"更晚"生效的）。
-        && !declaresTransparentBorder(styles);
-      check('入口样式：整行 + 有边框 + 居中 + 字号与页签标签一致',
-        entryStyled(stylesSrc, qpCode));
-      // 上下内边距 + 解掉基类的固定高：固定高 + 零纵向内边距会让文字贴边、整枚看着被压扁。
-      {
-        const rule = /\.we-qp__propsbtn \{[^}]*\}/.exec(stylesSrc)[0];
-        check('入口有上下内边距、且高度不再被钉死（`padding: 7px 12px` + `height: auto`）',
-          /padding: 7px 12px/.test(rule) && /height: auto/.test(rule) && /line-height: 1\.2/.test(rule));
-        check('negative control: 退回「固定高 + 零纵向内边距」会被同一条判据判出',
-          !(/padding: 7px 12px/.test(rule.replace('padding: 7px 12px', 'padding: 0 12px'))
-            && /height: auto/.test(rule.replace('height: auto', 'height: 30px'))));
-      }
-      // 负对照：改**这一条规则自己的块**（`justify-content: center;` 在别处也出现，全局替换
-      // 会改到别的规则 ⇒ 变异没落在被判的对象上，负对照会假红）。
-      // 边框那条变异必须落在**真正生效**的那处 —— `@supports` 里那句（更晚、且带颜色），
-      // 往第一条规则里塞 `border-color: transparent` 是打不过它的（负对照会假红，实测）。
-      const btnBlock = /\.we-qp__propsbtn \{[^}]*\}/.exec(stylesSrc)[0];
-      const mixRule = /border-color: color-mix\(in srgb, var\(--we-ink[^;]*;/.exec(stylesSrc)[0];
-      check('negative control: 去掉居中 / 让生效的边框颜色透明，都会被同一条判据判出',
-        !entryStyled(stylesSrc.replace(btnBlock, btnBlock.replace('justify-content: center;', 'justify-content: flex-start;')), qpCode)
-          && !entryStyled(stylesSrc.replace(mixRule, mixRule.replace('color-mix(in srgb, var(--we-ink, currentColor) 40%, transparent)', 'transparent')), qpCode));
-      // 边框颜色必须取自**该主题下的文字色**（`--we-ink`）：深色主题浅字、浅色主题深字，
-      // 于是两套主题都看得见（现场反馈过"无边框线"—— 宿主那条中性描边在这套玻璃上近乎不可见）。
-      // 命名谓词：正判据与负对照调同一个（负对照喂变异输入，不是另抄一份）。
-      const entryBorder = (styles) => {
-        const rule = /\.we-qp__propsbtn \{[^}]*\}/.exec(styles);
-        return !!rule && /border: 1px solid/.test(rule[0])
-          && /var\(--we-ink, currentColor\) 40%, transparent/.test(styles);
-      };
-      check('入口边框显式声明，颜色取该主题的文字色（--we-ink）+ 40% 透明（color-mix 兜底）',
-        entryBorder(stylesSrc));
-      check('negative control: 退回"只靠宿主中性描边"（自身不写 border）会被同一条判据判出',
-        (() => {
-          const rule = /\.we-qp__propsbtn \{[^}]*\}/.exec(stylesSrc)[0];
-          return !entryBorder(stylesSrc.replace(rule, rule.replace(/\s*border: 1px solid[^;]*;/, '')))
-            && entryBorder(stylesSrc);
-        })());
+      /** 壁纸页三档（id + 文案都在源码里；不许只留 id 让渲染期去猜）。 */
+      const hasWallpaperSubs = (code) => code.includes('QP_WALLPAPER_SUBS')
+        && code.includes('id: "library"') && code.includes('id: "workshop"') && code.includes('id: "props"')
+        && code.includes('weT("壁纸库")') && code.includes('weT("创意工坊")') && code.includes('weT("壁纸属性")');
+      check('壁纸页有二级档表：壁纸库 / 创意工坊 / 壁纸属性（id 与文案都在源码里）',
+        hasWallpaperSubs(qpCode));
+      check('negative control: 少一档 / 少一条文案都会被同一条判据判出',
+        !hasWallpaperSubs(qpCode.replace('id: "props"', 'id: "x"'))
+          && !hasWallpaperSubs(qpCode.replace('weT("创意工坊")', 'weT("x")')));
+      // 复用「外观与玻璃」那件 bar（wePmxSubBar）—— 壁纸页**不许**另写一份 tablist：
+      // 两份会各自漂移（类名 / aria / 紧凑形态各改一处就分叉）。
+      const usesSharedBar = (code) => code.includes('wePmxSubBar({')
+        && !code.includes('we-pmx-subtabs') && !code.includes('we-pmx-subtab"');
+      check('二级 bar 复用外观页那件构件（wePmxSubBar），壁纸页不另写一份 tablist',
+        usesSharedBar(qpCode));
+      check('negative control: 自己画一份 tablist（写死 we-pmx-subtabs）会被同一条判据判出',
+        !usesSharedBar(qpCode + ' className: "we-pmx-subtabs"'));
+      // 旧的按钮式入口**真的搬走了**：类名在源码与样式里都必须销声匿迹。留一半最糟
+      //（样式在、按钮没了 / 按钮在、样式没了），下一次改的人会以为还有第二套入口。
+      const legacyGone = (code, styles) => !code.includes('we-qp__propsbtn')
+        && !code.includes('we-qp__workshopbtn') && !code.includes('we-qp__entryrow')
+        && !/\.we-qp__propsbtn|\.we-qp__workshopbtn|\.we-qp__entryrow/.test(styles);
+      check('旧的「壁纸属性 / 创意工坊」按钮式入口已整体搬走（源码与样式里都不再出现）',
+        legacyGone(qpCode, stylesSrc));
+      check('negative control: 任一处残留（源码或样式）都会被同一条判据判出',
+        !legacyGone(qpCode + '\n  className: "we-picker__btn we-qp__propsbtn",', stylesSrc)
+          && !legacyGone(qpCode, stylesSrc + '\n  .we-qp__workshopbtn { color: red; }'));
+      check('档位记忆键独立、且只记 UI 状态（qp-wallpaper-subtab，不进 config.json）',
+        qpCode.includes('dsh-wallpaper-engine:qp-wallpaper-subtab')
+          && !/setSetting\([^)]*qp-wallpaper-subtab/.test(qpCode));
+      check('切换档位走模块级处理器（切档即落 localStorage + emit，不就地偷改 state）',
+        /const switchQpWallpaperSub = \(id\) =>/.test(qpCode)
+          && /localStorage\.setItem\(QP_WALLPAPER_SUB_KEY, id\)/.test(qpCode)
+          && /switchQpWallpaperSub/.test(qpCode));
+      // 属性档 ↔ 面板开关的同步必须**双向**：只在"有属性"时开、不在"没属性"时收，
+      // 会让侧栏说「这张壁纸没有可调属性」而设置页那边开关仍开着 —— 两个壳读到两个事实。
+      // （自动轮播切到视频壁纸时就会走到这条，不需要用户主动操作。）
+      check('属性档在「这张壁纸没有可调属性」时把面板开关一起收掉（两个壳不打架）',
+        qpCode.includes('else if (!propsAvailable && userPropsPanelOpen()) closeUserPropsPanel();'));
     }
     // ⚠️ 血泪判据：**面板渲染器必须是模块级声明**，不能是 `apply()` 里的闭包。
     //    `src/ui/sidebar-right.js` 是 prelude（在 `apply()` **之前**求值），它注册的渲染回调
@@ -4322,7 +4310,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // ── 全局字体节（迁入侧栏）：渲染器与 ctx 构造器都是 quick-panel 的
     //    自由变量 —— 与上面同一条纪律。`ensureSystemFonts` 是清单触发点随迁带来的
     //    （effect 在 QuickPanel 里调它）。
-    'fontSetCtx', 'officialColorOf', 'ensureSystemFonts',
+    'fontSetCtx', 'officialColorOf', 'ensureSystemFonts', 'acquireFontProbeLease',
     'onComponentFamily', 'onComponentFont', 'onFontAdvanced', 'onFontResetAll',
     'onGlobalFamily', 'onRefreshSystemFonts', 'onToggleFontCustom',
     'onThemeColor', 'onThemeColorClear', 'onThemeDarkSeparate', 'onThemeFamily',
@@ -4338,11 +4326,27 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // 侧栏壁纸档的「壁纸属性」：开关读数 / 开关动作 / 面板渲染器**都是模块级的**
     //（client.js 里的函数声明），本台把它们当自由变量带传进来 —— 与内联后的真实形态一致。
     'userPropsPanelOpen', 'openUserPropsPanel', 'closeUserPropsPanel', 'renderUserPropsPanel',
+    // 壁纸页的二级档（#503）：bar 构件来自 panel-tabs 那件真实现；进工坊档会拉第一页。
+    'wePmxSubBar', 'onEnterWorkshopView',
+    // ── 侧栏「创意工坊」档（#503 起这一档常驻，会被真渲染到）─────────────────
+    // 它的渲染器住在 src/picker/workshop-view.js / workshop-model.js 与 handlers/workshop-handlers.js
+    // （同样是 INLINE_MODULES ⇒ 打包后同作用域）。本台按文件 import 时它们是裸标识符 ⇒
+    // 必须当自由变量给。判据只用到"工坊那一块的容器在不在"，所以这里给**形状正确的替身**
+    // （不是真渲染：真渲染要拖进搜索/下载/凭据整条链，那属于 e2e 与 verify-workshop 的事）。
+    'weIsZhWorkshop', 'workshopLocalId', 'workshopSortLabel', 'workshopTagLabel', 'workshopTypeLabel',
+    'WORKSHOP_SORTS', 'WORKSHOP_TAG_GROUPS', 'WorkshopSearchBox',
+    'renderWorkshopAccountBar', 'renderWorkshopFilterDrawer',
+    'workshopIsDownloaded', 'workshopDownloadedSet', 'workshopCardProgress',
+    'onWorkshopSearchCommit', 'onWorkshopSortChange', 'onWorkshopTypeChange', 'onWorkshopToggleFilter',
+    'onWorkshopLoadMore', 'onWorkshopResetFilters', 'onWorkshopTagToggle', 'onWorkshopDaysChange',
+    'onWorkshopInstallTool', 'onWorkshopRepairTool', 'onWorkshopOpenCredentials', 'onWorkshopSaveCredentials',
+    'onWorkshopCloseCredentials', 'onWorkshopClearCredentials',
+    'onWorkshopQrStart', 'onWorkshopQrRefresh', 'onWorkshopQrCancel', 'onWorkshopQrConsole', 'onWorkshopDownload',
     // 删除壁纸（真删，只删自己的）：确认/说明行与两枚动作同样是 client.js 的模块级函数
     // ⇒ 侧栏档的 QuickPanel 直接调它们 ⇒ 必须当自由变量带传（漏一个就是 ReferenceError）。
     'renderDeleteRow', 'clearDeleteTarget', 'requestDeleteWallpaper',
     // Prismux 对标：三态主题 / 六大基底 / Beta 内圆角 / 思考态动图 / 侧栏导入壁纸
-    'onThemeMode', 'onGlassThemeBase', 'onGlassInnerCornersBeta', 'onGlassDarkSeparate',
+    'onThemeMode', 'onGlassThemeBase', 'onGlassInnerCornersBeta', 'onGlassBetaStatusDock', 'onGlassDarkSeparate',
     'onToggleThinkingIndicator', 'onThinkingIndicatorMode', 'onThinkingIndicatorSize', 'onThinkingIndicatorPixelCrisp',
     'onUploadThinkingGif', 'onResetThinkingGif', 'uploadWallpaperFile'];
   const selBase = Object.assign({}, schema.DEFAULTS, {
@@ -4356,6 +4360,10 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
   });
   // 下钻动作的记账（判据：点开真的走了处理器的打开路径，不是就地偷改状态）。
   const OPEN_CALLS = [];
+  // 二级档两件事的记账（#503）：切档落 localStorage、进工坊档拉第一页。
+  // 判据"点档真的走了处理器"就靠这两本账 —— 否则只能看到树里有个按钮。
+  const STORAGE = [];
+  const ENTER_WS = [];
   // 「壁纸属性」面板渲染器替身：**模块级自由变量形态**（真产物里它就是模块级的函数声明，
   // 见 client.js；写成 `apply()` 里的闭包时真机会抛 ReferenceError，见 repro-sidebar-props.mjs）。
   let SEL = null;
@@ -4367,7 +4375,32 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     qpSrc + '\nreturn { QuickPanel };')(
     ...FREE.map((n) => ({
       weT: globalThis.weT, React: ReactStub,
-      localStorage: { getItem: () => null, setItem() {} },
+      localStorage: { getItem: () => null, setItem(k, v) { STORAGE.push([k, v]); } },
+      // 进工坊档时要拉第一页（工具 / 凭据状态一并刷新）—— 记账即可，本台不真的发请求。
+      onEnterWorkshopView: () => { ENTER_WS.push(1); },
+      // 二级 bar 的构件是 panel-tabs 里那件**真实现**（壁纸档与外观档共用同一个）。
+      wePmxSubBar: panelMod.wePmxSubBar,
+      // 工坊档装什么由 verify-workshop / e2e 判；本台只判"这一档有那一块" ⇒ 形状正确的替身。
+      weIsZhWorkshop: () => true,
+      workshopLocalId: (it) => 'ws:' + String((it && it.id) || ''),
+      workshopSortLabel: (v) => String(v || ''),
+      workshopTagLabel: (n) => String(n || ''),
+      workshopTypeLabel: (v) => String(v || ''),
+      WORKSHOP_SORTS: [{ value: 'trend' }],
+      WORKSHOP_TAG_GROUPS: [{ tags: [{ name: 'Any' }] }],
+      WorkshopSearchBox: () => ({ type: 'div', props: { className: 'we-workshop__searchbox' }, children: [] }),
+      renderWorkshopAccountBar: () => ({ type: 'div', props: { className: 'we-workshop__account' }, children: [] }),
+      renderWorkshopFilterDrawer: () => null,
+      workshopIsDownloaded: () => false,
+      workshopDownloadedSet: () => new Set(),
+      workshopCardProgress: () => 0,
+      onWorkshopSearchCommit: noop, onWorkshopSortChange: noop, onWorkshopTypeChange: noop,
+      onWorkshopToggleFilter: noop, onWorkshopLoadMore: noop, onWorkshopResetFilters: noop,
+      onWorkshopTagToggle: noop, onWorkshopDaysChange: noop,
+      onWorkshopInstallTool: noop, onWorkshopRepairTool: noop, onWorkshopOpenCredentials: noop,
+      onWorkshopSaveCredentials: noop, onWorkshopCloseCredentials: noop, onWorkshopClearCredentials: noop,
+      onWorkshopQrStart: noop, onWorkshopQrRefresh: noop, onWorkshopQrCancel: noop, onWorkshopQrConsole: noop,
+      onWorkshopDownload: noop,
       useWeLocale: noop, useStore: () => SEL,
       liveRenderEnabled: () => false, CARD_TYPE_LABELS: { video: '视频', web: '网页', image: '图片', scene: '场景' },
       applySelection: noop, cardKeyDown: noop, playbackIsVideoLike: () => true,
@@ -4393,6 +4426,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       // qpRenderAppearancePane 无条件调用（noop 返回 undefined 也不炸，但给真形状更接近
       // 运行期：`fontSet.open` 若被读到就是布尔而不是 undefined 属性错）。
       fontSetCtx: () => ({ open: false, fontSets: [], activeId: '', loading: false, error: '' }),
+      acquireFontProbeLease: () => noop,
       officialColorOf: () => '#ffffff',
       onToggleSceneLive: noop, onLiveBootDelay: noop, onSceneLiveFps: noop, onSceneAutoQuality: noop, onSceneSoftRenderPause: noop, onSceneRenderQuality: noop, onSceneRenderDpr: noop,
       onPlaybackRate: noop, onObjectFit: noop, onFlip: noop, onOpenPicker: noop, setPickerOpener: noop,
@@ -4448,29 +4482,37 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       && pb.text.includes('更多播放设置 ›'));
   check('播放档的空态 CTA =「去挑一张 ›」（拿走当前壁纸再渲染一次）',
     renderTab('playback', Object.assign({}, selBase, { id: '', url: '' })).text.includes('去挑一张 ›'));
-  // ── 壁纸属性下钻（真源码渲染）：入口可达 → 整区换面板 → 返回退出 ────────────
-  // 入口判据与设置页同一条（上面那条源码判据、`verify-picker-props` ①）：仅
-  //「场景/网页 + propsUrl」才出。下面几种输入调的是**同一个**谓词函数。
+  // ── 壁纸档的二级档（真源码渲染，+#503）：壁纸库 / 创意工坊 / 壁纸属性 ──────────
+  // 判的是**行为**：三档都画得出、点档真的切（落 localStorage + 进工坊拉第一页）、
+  // 任一档/开关组合下内容区都不空、旧的两枚按钮彻底不在。
   {
-    const findBtn = (root, label) => {
+    // 二级档在 useState 队列里的位置：view / qpTab 之后第 13 个（见 QuickPanel 的声明序：
+    // fontOpen / glassDetailOpen / uiColorOpen / detailOpen / glassUiOpen / glassZonesOpen /
+    // activeGlassZone / glassZonesExpandAll / cornersOpen / qpAppearanceSubTab / qpTypoPolarity /
+    // qpCodeWrap / **qpWallpaperSub**）。
+    const SUB_EXTRAS = (sub) => [false, false, false, false, true, true, '', false, false, 'theme', 'dark', true, sub];
+    const renderWallpaper = (sel, sub) => renderTab('wallpaper', sel, ...SUB_EXTRAS(sub));
+    /** 二级 bar 上的某一档按钮（按类名 + 文案找；与外观页同一个构件）。 */
+    const findBarBtn = (root, label) => {
       let hit = null;
       (function walk(n) {
         if (hit) return;
         if (Array.isArray(n)) { n.forEach(walk); return; }
         if (!n || typeof n !== 'object') return;
-        const cls = String((n.props && n.props.className) || '');
-        if (n.type === 'button' && cls.split(/\s+/).includes('we-picker__btn')
-          && textOf(n).trim() === label) { hit = n; return; }
+        const cls = String((n.props && n.props.className) || '').split(/\s+/);
+        if (n.type === 'button' && cls.includes('we-pmx-subtab') && textOf(n).trim() === label) { hit = n; return; }
         if (Array.isArray(n.children)) n.children.forEach(walk);
       })(root);
       return hit;
     };
+    const hasBar = (t) => t.shape.includes('we-pmx-subtabs');
+    const hasLibView = (t) => t.shape.includes('we-qp__viewtabs');          // 库档的搜索/视图切换
+    const hasWorkshop = (t) => t.shape.includes('we-qp__workshop');
     const hasPropsPanel = (t) => t.shape.includes('we-picker__props');
-    const hasLibrary = (t) => t.shape.includes('we-qp__library');
-    // 入口按**类名**找：文案随下钻在「壁纸属性 / 收起壁纸属性」之间切，按文字找会漏。
-    const hasEntry = (t) => t.shape.includes('we-qp__propsbtn');
-    // ⚠️ 入口判据里的 `current` 是**从库清单里按 id 找回来**的那一条（见 quick-panel.js）——
-    //    夹具不给条目，`current` 恒为 null，再对的实现在这里也只会是一条空转的红。
+    const hasPropsNote = (t) => t.text.includes('当前壁纸属性') || t.text.includes('正在读取这张壁纸的属性');
+    const contentOf = (t) => hasLibView(t) || hasWorkshop(t) || hasPropsPanel(t) || hasPropsNote(t);
+    // ⚠️ `current` 是**从库清单里按 id 找回来**的那一条（见 quick-panel.js）—— 夹具必须给条目，
+    //    否则 `current` 恒为 null，再对的实现也只会是一条空转的红。
     //    `userPropsPanelOpen` 是本台的开关读数（真源码读 `userPropsPanelOpen()`）。
     const withCurrent = (type, id, propsUrl, propsOpen, itemPropsUrl) => Object.assign({}, selBase, {
       type, id, url: '/x', propsUrl, userPropsPanelOpen: propsOpen === true,
@@ -4479,59 +4521,71 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       }),
     });
     const sceneSel = () => withCurrent('scene', 's1', 'http://x/props/tokS');
-    const webSel = () => withCurrent('web', 'w9', 'http://x/props/tokW');
-    const noUrlSel = () => withCurrent('scene', 's2', null);
     const imgSel = () => withCurrent('image', 'i1', null);
-    const entryOf = (sel) => findBtn(renderTab('wallpaper', sel).tree, '壁纸属性');
-    check('侧栏壁纸档：场景 / 网页壁纸出「壁纸属性」入口（判据与设置页同一条）',
-      Boolean(entryOf(sceneSel())) && Boolean(entryOf(webSel())));
-    check('negative control: 图片壁纸 / 没有 propsUrl 的场景壁纸都不出入口',
-      !entryOf(imgSel()) && !entryOf(noUrlSel()));
-    // 点开 ⇒ 走处理器的打开路径（不是就地偷改状态），内容区整区换成「返回 + 面板」。
+
+    // ① 三档都画得出，且库档就是"列表 + 视图切换"
+    const lib = renderWallpaper(sceneSel(), 'library');
+    check('壁纸档画出三档二级 bar（壁纸库 / 创意工坊 / 壁纸属性）',
+      hasBar(lib) && ['壁纸库', '创意工坊', '壁纸属性'].every((x) => lib.text.includes(x)));
+    check('库档 = 列表 + 搜索/视图切换（工坊与属性面板都不在）',
+      lib.shape.includes('we-qp__library') && hasLibView(lib) && !hasWorkshop(lib) && !hasPropsPanel(lib),
+      'workshop=' + hasWorkshop(lib) + ' panel=' + hasPropsPanel(lib));
+    // ② 工坊档：Steam 与创意工坊那一块（账号/工具状态条 + 搜索 + 结果）在位，库的视图切换让位
+    const ws = renderWallpaper(sceneSel(), 'workshop');
+    check('工坊档 = 创意工坊（Steam 与创意工坊设置 + 搜索结果），库的搜索/视图切换让位',
+      hasWorkshop(ws) && !hasLibView(ws) && hasBar(ws));
+    // ③ 属性档：面板本体（与设置页共用渲染器）；面板没开 / 没有可调属性时都给一句说明，
+    //    **不留空白内容区**（空档会被当成"这个功能没了"）。
+    const propOpen = renderWallpaper(withCurrent('scene', 's1', 'http://x/props/tokS', true), 'props');
+    check('属性档（面板已开）= 面板本体，库与工坊让位',
+      hasPropsPanel(propOpen) && !hasLibView(propOpen) && !hasWorkshop(propOpen) && hasBar(propOpen));
+    const propLoading = renderWallpaper(sceneSel(), 'props');
+    check('属性档（面板还没开）⇒「正在读取这张壁纸的属性…」，不留空白',
+      propLoading.text.includes('正在读取这张壁纸的属性'));
+    const propNone = renderWallpaper(imgSel(), 'props');
+    check('属性档（图片壁纸没有作者属性）⇒ 说明为什么空（不是空档）',
+      propNone.text.includes('当前壁纸属性') && propNone.text.includes('只有场景 / 网页壁纸带作者属性')
+        && !hasPropsPanel(propNone));
+    // ④ 点档真的切（走模块级处理器）：落 localStorage + 进工坊顺带拉第一页
     {
-      OPEN_CALLS.length = 0;
-      const target = renderTab('wallpaper', sceneSel());
-      const btn = findBtn(target.tree, '壁纸属性');
-      check('点「壁纸属性」⇒ 走 openUserPropsPanel（不是就地偷改开关）',
-        Boolean(btn) && !hasPropsPanel(target) && (btn.props.onClick(), OPEN_CALLS.length === 1));
-      const openSel = withCurrent('scene', 's1', 'http://x/props/tokS', true);
-      const opened = renderTab('wallpaper', openSel);
-      check('下钻后：列表 / 搜索栏让位，内容区**直接就是面板**（没有返回按钮那一行）',
-        hasPropsPanel(opened) && !hasLibrary(opened) && !opened.shape.includes('we-qp__viewbar')
-          && !findBtn(opened.tree, '返回'),
-        'panel=' + hasPropsPanel(opened) + ' lib=' + hasLibrary(opened));
-      check('下钻时入口仍在（同一行同一位置，文案换成「收起壁纸属性」）—— 收起路径靠它',
-        hasEntry(opened) && !findBtn(opened.tree, '壁纸属性') && Boolean(findBtn(opened.tree, '收起壁纸属性')));
-      // 收起 ⇒ 回壁纸页（列表回来、面板消失），走的是处理器的关闭路径（没有返回按钮，
-      // 所以走的是那枚「收起壁纸属性」；这条判据同时钉住"收起路径没有丢"）。
-      const collapse = findBtn(opened.tree, '收起壁纸属性');
-      const closedSel = withCurrent('scene', 's1', 'http://x/props/tokS', false);
-      const closed = renderTab('wallpaper', closedSel);
-      check('点「收起壁纸属性」⇒ 回壁纸页（列表与入口都回来、面板消失）',
-        Boolean(collapse) && (collapse.props.onClick(), hasLibrary(closed)
-          && !hasPropsPanel(closed) && hasEntry(closed) && Boolean(findBtn(closed.tree, '壁纸属性'))));
-      // 结构性判据（这一族缺陷的共同形态就是"某一档里内容区什么都没有"）：壁纸档在任何
-      // 开关 / 属性组合下，内容区都必须有**列表**或**面板**之一。
-      for (const [name, sel] of [
-        ['有属性 + 开关开（下钻）', withCurrent('scene', 's1', 'http://x/props/tokS', true)],
-        ['有属性 + 开关关（列表）', withCurrent('scene', 's1', 'http://x/props/tokS', false)],
-        ['propsUrl 被清掉 + 开关开', withCurrent('scene', 's1', '', true, null)],
-        ['开关关着', withCurrent('scene', 's1', 'http://x/props/tokS', false)],
-        ['本来就没属性（图片壁纸）', withCurrent('image', 'i1', null, true)],
-      ]) {
-        const t = renderTab('wallpaper', sel);
-        check('壁纸档内容区非空（' + name + '）—— 列表或面板必居其一',
-          hasLibrary(t) || hasPropsPanel(t), 'lib=' + hasLibrary(t) + ' panel=' + hasPropsPanel(t));
-      }
-      // 「壁纸属性」入口与面板同属壁纸档（外观 / 播放页签专注调参不占位）。
-      check('入口与面板均属壁纸档（外观 / 播放档专注调参不占位）',
-        hasEntry(renderTab('wallpaper', openSel))
-          && hasEntry(renderTab('wallpaper', withCurrent('scene', 's1', 'http://x/props/tokS', false)))
-          && !hasEntry(renderTab('appearance', openSel))
-          && !hasEntry(renderTab('playback', openSel))
-          && !hasPropsPanel(renderTab('appearance', openSel))
-          && !hasPropsPanel(renderTab('playback', openSel)));
+      STORAGE.length = 0; ENTER_WS.length = 0;
+      const btn = findBarBtn(lib.tree, '创意工坊');
+      const clicked = Boolean(btn) && (btn.props.onClick(), true);
+      check('点「创意工坊」档 ⇒ 走 switchQpWallpaperSub：落 qp-wallpaper-subtab=workshop 并拉第一页',
+        clicked && STORAGE.some(([k, v]) => k === 'dsh-wallpaper-engine:qp-wallpaper-subtab' && v === 'workshop')
+          && ENTER_WS.length === 1,
+        'writes=' + JSON.stringify(STORAGE));
+      STORAGE.length = 0; ENTER_WS.length = 0;
+      const libBtn = findBarBtn(renderWallpaper(sceneSel(), 'workshop').tree, '壁纸库');
+      check('点「壁纸库」档 ⇒ 只翻档（不重复拉工坊、不写属性面板）',
+        Boolean(libBtn) && (libBtn.props.onClick(), STORAGE.some(([k, v]) => k === 'dsh-wallpaper-engine:qp-wallpaper-subtab' && v === 'library')
+          && ENTER_WS.length === 0));
+      STORAGE.length = 0; OPEN_CALLS.length = 0;
+      const propBtn = findBarBtn(lib.tree, '壁纸属性');
+      check('点「壁纸属性」档 ⇒ 只翻档（面板开关由档位 effect 同步，不在点击里偷改）',
+        Boolean(propBtn) && (propBtn.props.onClick(),
+          STORAGE.some(([k, v]) => k === 'dsh-wallpaper-engine:qp-wallpaper-subtab' && v === 'props')
+          && OPEN_CALLS.length === 0));
     }
+    // ⑤ 结构性判据（这一族缺陷的共同形态就是"某一档里内容区什么都没有"）
+    for (const [name, sel, sub] of [
+      ['库档', sceneSel(), 'library'],
+      ['工坊档', sceneSel(), 'workshop'],
+      ['属性档 + 面板开', withCurrent('scene', 's1', 'http://x/props/tokS', true), 'props'],
+      ['属性档 + 面板关', sceneSel(), 'props'],
+      ['属性档 + 本来就没属性', imgSel(), 'props'],
+      ['属性档 + propsUrl 被清掉', withCurrent('scene', 's1', '', true, null), 'props'],
+    ]) {
+      const t = renderWallpaper(sel, sub);
+      check('壁纸档内容区非空（' + name + '）—— 库 / 工坊 / 面板 / 说明必居其一', contentOf(t),
+        'lib=' + hasLibView(t) + ' ws=' + hasWorkshop(t) + ' panel=' + hasPropsPanel(t) + ' note=' + hasPropsNote(t));
+    }
+    // ⑥ 二级 bar 只属于壁纸档（外观 / 播放档专注调参不占位）
+    check('二级 bar 与属性面板均属壁纸档（外观 / 播放档不画壁纸二级 bar）',
+      hasBar(lib) && !renderTab('appearance', sceneSel(), ...SUB_EXTRAS('props')).shape.includes('we-qp__subbar')
+        && !renderTab('playback', sceneSel(), ...SUB_EXTRAS('props')).shape.includes('we-qp__subbar')
+        && !hasPropsPanel(renderTab('appearance', sceneSel(), ...SUB_EXTRAS('props')))
+        && !hasPropsPanel(renderTab('playback', sceneSel(), ...SUB_EXTRAS('props'))));
   }
   // 接线判据：侧栏三档的树里**不许出现设置页专属的占位器**（把它戳一下会抛 [we-sidebar]）。
   // 抓的是"ctx 装错对象 / 少接一个处理器"那一类 —— 源码级判据只认名字在不在文件里，认不出
@@ -4676,10 +4730,10 @@ check('封面链路带落盘诊断（media-art*，每曲最多一条）+ 慢拍�
 // 行为断言（上面的 Level E 405/413）走 mock webServer，搬去哪个文件都照样有效；这里钉的是
 // "这一族只在那个文件里注册"—— 两边各留一份会让同一路径被重复挂载，而卸载只放掉一份。
 const diagSrc = readFileSync(join(root, 'lib', 'routes', 'diag.js'), 'utf8');
-check('renderer diagnostics sink registered at /diag', /path: '\/diag'/.test(diagSrc) && /diag-log/.test(diagSrc));
-// **实测**：同一份渲染页产物里还有一条走 ${BASE}/diag 的告警通道，只挂根路径会让
-// 「壁纸黑屏」时最关键的渲染页告警全部 404 静默丢掉。
-check('renderer diagnostics also accepted at ${BASE}/diag', diagSrc.includes('path: `${BASE}/diag`'));
+check('renderer diagnostics sink registered at ${BASE}/diag', diagSrc.includes('path: `${BASE}/diag`') && /diag-log/.test(diagSrc));
+// 根路径 `/diag` 太通用：别的插件先注册时会被注册面容错当成「1.3.3 残留」吞掉，
+// 诊断就悄悄落到对方处理器里（issue #507）。应用源不再注册它，两个发送端都走前缀。
+check('root /diag is no longer registered on the app origin (issue #507)', !/path: '\/diag'/.test(diagSrc));
 check('诊断族只在 lib/routes/diag.js 注册（lib/index.js 只留一次调用）',
   !/path: '\/diag'/.test(hostSrc) && !/path: `\$\{BASE\}\/diag/.test(hostSrc)
   && !/const diagLog = \[\]/.test(hostSrc) && !/const handleDiag = /.test(hostSrc)

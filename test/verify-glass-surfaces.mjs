@@ -2452,17 +2452,18 @@ console.log('\n⑯ 输入座位不铺底板（#156③ 已撤回）');
       : '座位相关规则 ' + bodies.length + ' 块，零 background / 零 backdrop-filter');
   // 域非空地板：`bodies.length` 只进 detail 串 ⇒ 扫描域被清空（0 块）时上面那条**恒真**
   //（"扫了个空"与"扫过、真的是零"长得一模一样）。
-  // ⚠️ 但**当前的合法状态就是 0 块**：样式表里只剩注释提及，没有任何 `[data-composer-seat] { … }`
-  //    真规则，所以地板**不能**写成 `bodies.length > 0`（那会恒红）。
+  // ⚠️ 但"合法状态"只剩**定位类**真规则：Beta 底栏状态条把输入座位底部的 padding/margin
+  //    归零（2 块），它们不铺底板、也不挂霜 ⇒ 上面的违规判据仍应零命中。
+  //    所以地板**不能**写成 `bodies.length > 0`（撤回后合规态可以是 0），也不能写成别的硬数字。
   //    改写成"证明扫描器是活的"：同一族函数对合成真规则必须数出 1 块、对只有注释的文本必须数出 0 块，
-  //    且 块 → 违规 这条链路对真声明确实产 1 个违规。⇒ `bodies.length === 0` 从此是"扫过了、真是零"，
+  //    且 块 → 违规 这条链路对真声明确实产 1 个违规。⇒ `bodies.length` 从此是"扫过了、真是这个数"，
   //    而不是"`seatBodiesOf` 坏了、恒返回空数组"。
   check('座位面扫描域非空（零域 ⇒ 恒过）：扫描器必须能数出真规则块、且不把注释算成规则',
     seatBodiesOf('x[data-composer-seat]{z-index: 7}').length === 1
       && seatBodiesOf('/* 座位 [data-composer-seat] 不再写 background-image（#156③ 已撤回） */').length === 0
       && seatPlateOffenders('x[data-composer-seat]{z-index: 7;}').length === 0
       && seatPlateOffenders('x[data-composer-seat]{background-color: rgba(0, 0, 0, 0.5)}').length === 1,
-    '样式表命中 ' + bodies.length + ' 块（当前合法值 = 0：#156③ 撤回后只剩注释）'
+    '样式表命中 ' + bodies.length + ' 块（合法值 = 只含定位/间距声明，零底板：Beta 底栏状态条 2 块 + #156③ 撤回后无其它）'
       + ' · 扫描器对合成真规则给出 1 块 / 合成底板给出 1 个违规');
   // 负对照：喂**同一个**判据函数，三种旧形态（渐变底衬 / 实色底衬 / 挂霜）都必须判出；
   // 正对照：座位规则只剩定位声明（真规则）与"只在注释里提到"两种形态**不许**误报。
@@ -2563,13 +2564,26 @@ console.log('\n⑲ 标记值跟走 resolver（t9-001 运行级断言：真跑 we
       overflow: 'visible', overflowX: 'visible', overflowY: 'visible',
       position: 'relative', zIndex: '5', borderRadius: '0px',
     });
+    const listeners = new Map();
+    const addListener = (name, cb) => {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push(cb);
+    };
     const win = {
       innerWidth: 1000, innerHeight: 1000,
       CSS: { supports: () => true },
       ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
       MutationObserver: class { observe() {} disconnect() {} },
-      requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
-      addEventListener: () => {}, removeEventListener: () => {},
+      // 桩里的 rAF 同步执行并返回 null：真浏览器的 id 是在回调之后才被赋值的，
+      // 同步桩若返回 0/1 会把回调里清掉的 state.frame 又写成"有事在排队"，闸判据会被误挡。
+      requestAnimationFrame: (cb) => { if (typeof cb === 'function') cb(0); return null; },
+      cancelAnimationFrame: () => {},
+      // #485 v2：闸内那一轮走 requestIdleCallback → rAF，桩里都同步执行，便于断言"整轮跳过"。
+      requestIdleCallback: (cb) => { if (typeof cb === 'function') cb(); return 1; },
+      cancelIdleCallback: () => {},
+      // 桩里定时器一律不执行：闸的兜底定时器不该在断言里偷偷再跑一轮。
+      setTimeout: () => 0, clearTimeout: () => {},
+      addEventListener: addListener, removeEventListener: () => {},
       getComputedStyle: (target, pseudo) => (pseudo ? { content: 'normal' } : (opts.unsafeExtra ? { ...elStyle(), position: 'static' } : elStyle())),
     };
     const el = {
@@ -2615,7 +2629,7 @@ console.log('\n⑲ 标记值跟走 resolver（t9-001 运行级断言：真跑 we
       documentElement: { nodeType: 1, closest: () => null },
       querySelector: (sel) => (sel === '#plugin-card' ? el : sel === SETTINGS_SEL ? dialog : null),
       querySelectorAll: (sel) => (sel === '#plugin-card' ? [el] : sel === SETTINGS_SEL ? [dialog] : []),
-      addEventListener: () => {}, removeEventListener: () => {},
+      addEventListener: addListener, removeEventListener: () => {},
     };
     el.ownerDocument = doc;
     dialog.ownerDocument = doc;
@@ -2631,7 +2645,8 @@ console.log('\n⑲ 标记值跟走 resolver（t9-001 运行级断言：真跑 we
       + '\nreturn { syncGlassSurfaces, disposeGlassSurfaces, weGlassSurfaceStatus }; }')(scope);
     const selection = {};
     return {
-      el, body, dialog, status: mod.weGlassSurfaceStatus,
+      el, body, dialog, doc, status: mod.weGlassSurfaceStatus,
+      dispatch: (name) => { for (const cb of listeners.get(name) || []) cb(); },
       sync: (patch) => { Object.assign(selection, patch); mod.syncGlassSurfaces(selection); },
       dispose: mod.disposeGlassSurfaces,
     };
@@ -2866,6 +2881,95 @@ console.log('\n⑲ 标记值跟走 resolver（t9-001 运行级断言：真跑 we
   const synthPlain = { body: 'background-color: transparent;' };
   check('negative control: 透明底的合成规则会被 ㉖a 判红', !/background-color:\s*rgb\(/.test(synthPlain.body));
 
+  // ── ㉚ #485 v2：隐藏不拆、回到可见只跑一轮、干净时一轮都不跑 ─────────────────
+  // 上一轮的 #487 只砍掉了 `getClientRects` 候选判据，实测每轮仍有 0.6–0.78s 的强制布局，
+  // 而且一次切回要跑 3–4 轮（visibilitychange / ResizeObserver / mutation / emit 链各排一轮），
+  // 叠出 1.5–3.5s 冻结。这一组钉三件事，缺一条都会回到老症状：
+  //   a  隐藏时**不再**摘标记 / 拆装饰根 / 断开 ResizeObserver —— 那些写让布局变脏，
+  //      回到前台的第一笔几何读就得为整份 52k 节点文档补一次布局；
+  //   b  回到可见后的那一轮是**延后**的（空闲/窗口结束），第一帧不做同步几何测量；
+  //   c  隐藏期间没变脏时，那一轮整轮跳过（零几何读、零 DOM 写）。
+  console.log('\n㉚ #485 v2 隐藏不拆 / 回到可见单轮 / 干净时零几何读');
+  {
+    const gateSrc = readFileSync(join(ROOT, 'packages', 'glass', 'src', 'glass-surfaces.js'), 'utf8');
+    const hideBranch = (/listen\(document, "visibilitychange", \(\) => \{([\s\S]*?)\n {4}\}\);\n {2}\}/.exec(gateSrc) || ['', ''])[1];
+    const hidePart = hideBranch.split('} else {')[0];
+    check('㉚a 隐藏分支不再摘标记 / 拆根 / 断观察者（旧写法会让布局变脏）',
+      hidePart.length > 0
+      && !/weSurfaceUnmark\(record\)/.test(hidePart)
+      && !/state\.root\.remove\(\)/.test(hidePart)
+      && !/state\.resize\.disconnect\(\)/.test(hidePart)
+      && /state\.viewport = \{ w: win\.innerWidth/.test(hidePart),
+      hidePart.length ? hidePart.replace(/\s+/g, ' ').slice(0, 120) : '隐藏分支没匹配到（锚点漂移）');
+    check('㉚b 回到可见先排"闸内那一轮"（空闲/窗口结束），不在第一帧同步测几何',
+      /state\.visibleAt = nowMs\(\);/.test(gateSrc)
+      && /state\.scheduleGatedRound\(\);/.test(gateSrc)
+      && /requestIdleCallback\(run, \{ timeout: WE_VISIBLE_IDLE_MS \}\)/.test(gateSrc)
+      && !/state\.visibleAt = [\s\S]{0,200}?\n\s+state\.schedule\(\);/.test(gateSrc));
+    check('㉚c 闸内所有入口共用一轮（gateDone / 尾轮），且干净时整轮跳过',
+      /if \(state\.gateDone\) state\.scheduleTrailingRound\(\);/.test(gateSrc)
+      && /else state\.scheduleGatedRound\(\);/.test(gateSrc)
+      && /if \(opts && opts\.resume && !state\.geomDirty && !state\.resumeForce && state\.lastRefreshAt\) \{/.test(gateSrc)
+      && /weSurfaceSameCandidates\(state\)/.test(gateSrc)
+      && /state\.geomDirty = true;/.test(gateSrc)
+      // 化妆变更（class/style）不得单独把几何判脏 —— 否则每次切回都要付一次全量布局。
+      && /if \(!cosmetic\) state\.geomDirty = true;/.test(gateSrc));
+    check('㉚f 首次 refresh 前 / 隐藏加载不把"从未装饰"当干净；隐藏前未跑完的结构变更保留为 resumeForce',
+      /!state\.geomDirty && !state\.resumeForce && state\.lastRefreshAt/.test(gateSrc)
+      && /state\.resumeForce = state\.geomDirty;/.test(hidePart)
+      && /state\.resumeForce = false;/.test(gateSrc));
+    check('㉚g 闸内那轮跑过后的输入变化 ⇒ 走 schedule() 补尾轮（不再被 gateDone 吞掉）',
+      /state\.dirty = true;[\s\S]{0,400}?try \{ state\.schedule\(\); return; \}/.test(gateSrc));
+
+    // 运行级：真的造一个"已装饰好"的状态，然后隐藏 → 回到可见，数几何读次数。
+    const gateRun = runSurfaces(SURF_SRC);
+    gateRun.sync({ extraGlassSelectors: '#plugin-card' });
+    const markedBefore = gateRun.el.getAttribute('data-we-surface-runtime');
+    let reads = 0;
+    const countRect = (node) => {
+      const orig = node.getBoundingClientRect.bind(node);
+      node.getBoundingClientRect = () => { reads += 1; return orig(); };
+    };
+    countRect(gateRun.el); countRect(gateRun.dialog); countRect(gateRun.body);
+    gateRun.doc.hidden = true;
+    gateRun.dispatch('visibilitychange');
+    check('㉚d 隐藏时标记留在原位（不再摘掉，这是"回来不用重建"的前提）',
+      markedBefore === 'extra' && gateRun.el.getAttribute('data-we-surface-runtime') === 'extra',
+      '实际=' + String(gateRun.el.getAttribute('data-we-surface-runtime')));
+    gateRun.doc.hidden = false;
+    reads = 0;
+    gateRun.dispatch('visibilitychange');
+    check('㉚e 回到可见且隐藏期间没变化 ⇒ 闸内那一轮整轮跳过（0 次几何读）',
+      reads === 0, '几何读=' + reads);
+    // 运行级：首次加载就处于隐藏标签页。旧写法把"从未装饰"当成干净 ⇒ 首次回到可见整轮跳过，
+    // 一个玻璃面都不会建；这里必须补建。
+    {
+      const coldHidden = runSurfaces(SURF_SRC);
+      coldHidden.doc.hidden = true;
+      coldHidden.sync({ extraGlassSelectors: '#plugin-card' });
+      coldHidden.doc.hidden = false;
+      coldHidden.dispatch('visibilitychange');
+      check('㉚h 首次加载即隐藏 ⇒ 首次回到可见时补建装饰（不是"从未装饰=干净"）',
+        coldHidden.el.getAttribute('data-we-surface-runtime') === 'extra',
+        'marker=' + String(coldHidden.el.getAttribute('data-we-surface-runtime')));
+    }
+    // 负对照：把隐藏分支改回旧写法（摘标记 + 拆根），㉚d 必须判红 —— 证明判据有牙。
+    const legacyHide = '        for (const record of state.records.values()) weSurfaceUnmark(record);\n'
+      + '        state.resize.disconnect(); state.observed.clear();\n'
+      + '        if (state.root) { state.root.remove(); state.root = null; }\n';
+    const legacyGate = SURF_SRC.replace(
+      '        clearGate();\n        state.gateDone = false;',
+      '        clearGate();\n        state.gateDone = false;\n' + legacyHide,
+    );
+    const legacyRun = runSurfaces(legacyGate);
+    legacyRun.sync({ extraGlassSelectors: '#plugin-card' });
+    legacyRun.doc.hidden = true;
+    legacyRun.dispatch('visibilitychange');
+    check('negative control: 隐藏分支写回旧的"摘标记 + 拆根"会被㉚d 判红（判据不是恒真）',
+      legacyGate !== SURF_SRC
+      && legacyRun.el.getAttribute('data-we-surface-runtime') === null);
+  }
+
   // ── ㉗ HoverCard 玻璃只认唯一的直接子 div ───────────────────────────────────
   // 回归：> div 会把宿主 TurnUsagePanel（title / titleRule 两个 div）和第三方弹层
   // （标题 / 摘要 / 影响清单等多个 div）的每个直接子 div 都涂上 HoverCard 的底、
@@ -2975,6 +3079,27 @@ console.log('\n㉘ #404 镜面高光强度：主块三档 × 侧栏派生档 = �
     && /state\.visibleAt/.test(surfacesSrc));
   check('#485 负对照：把 getClientRects 判据写回去会被同一条判据抓到',
     /panel\.getClientRects\(\)/.test('panel.getClientRects()'));
+}
+
+// ── #491：非纯主题基底接管壳层底色（随滑杆变化，且不压过无霜回退）────────────────
+{
+  const css = styleText();
+  const takeover = /body\[data-we-glass-page\]\[data-we-theme-base\]:not\(\[data-we-theme-base="pure"\]\):not\(\[data-we-glass-fallback\]\) \[data-we-shell-backdrop="1"\]\s*\{\n([\s\S]*?)\n {4}\}/.exec(css);
+  const body = takeover ? takeover[1] : '';
+  check('#491 非纯基底接管：用基底实色按玻璃透明度混色，不再读手动玻璃色',
+    Boolean(takeover)
+    && /var\(--we-base-shell-solid/.test(body)
+    && /calc\(\(var\(--we-glass-alpha, 0\.25\) \+ 0\.30\) \* 100%\)/.test(body)
+    && !/--we-surface-tint/.test(body)
+    && !/--we-left-sidebar-alpha/.test(body)
+    && !/max\(/.test(body),
+    'rule=' + (body.replace(/\s+/g, ' ').slice(0, 120) || '(missing)'));
+  check('#491 接管规则只在有模糊内核时生效、并放行无霜回退',
+    /@supports \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)\s*\{\n {4}body\[data-we-glass-page\]\[data-we-theme-base\]:not\(\[data-we-theme-base="pure"\]\):not\(\[data-we-glass-fallback\]\)/.test(css));
+  const mutated = body.replace('calc((var(--we-glass-alpha, 0.25) + 0.30) * 100%)',
+    'calc(max(var(--we-left-sidebar-alpha), 0.4) * 100%)');
+  check('#491 负对照：把 max(--we-left-sidebar-alpha, 0.4) 写回去会被第一条判据抓到',
+    Boolean(takeover) && mutated !== body && /max\(/.test(mutated));
 }
 
 console.log('');

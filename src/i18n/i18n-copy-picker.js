@@ -81,7 +81,6 @@ const WE_I18N_EN_PICKER = {
 
   // ── src/picker/picker-props-panel.js ──
   "读取中…": "Loading…",
-  "收起壁纸属性": "Collapse wallpaper properties",
   "等待壁纸属性…（宿主尚未答复）": "Waiting for wallpaper properties… (host has not answered yet)",
   "正在取这张壁纸的属性…": "Fetching this wallpaper's properties…",
   "读取失败": "Failed to read",
@@ -267,9 +266,7 @@ const WE_I18N_EN_PICKER = {
   "半年": "6 months",
   "一年": "1 year",
   "创意工坊": "Workshop",
-  "搜索 / 下载 Steam 创意工坊壁纸": "Search / download Steam Workshop wallpapers",
   "当前平台没有 DepotDownloader 官方构建，无法下载。": "No official DepotDownloader build for this platform, so downloads are unavailable.",
-  "收起创意工坊": "Hide Workshop",
   "已下载": "Downloaded",
   "已在本地壁纸库中": "Already in your local library",
   "点击启用此壁纸": "Click to apply this wallpaper",
@@ -318,6 +315,9 @@ const WE_I18N_EN_PICKER = {
   "删除中…": "Deleting…",
   "「{name}」在 Wallpaper Engine 的库里，插件不会删除它。请到 Wallpaper Engine 里取消订阅或删除。": "\u201c{name}\u201d lives in your Wallpaper Engine library; the plugin will not delete it. Remove or unsubscribe it in Wallpaper Engine.",
   "删除失败：{error}": "Delete failed: {error}",
+  // #500：设置页下方存在未显示设置时的下滚提示
+  "↓ 还有更多设置，向下滚动": "↓ More settings below — scroll down",
+  "点击向下滚动查看下方隐藏的设置分组": "Click to scroll down to see more settings below",
 };
 
 export { WE_I18N_EN_PICKER };
