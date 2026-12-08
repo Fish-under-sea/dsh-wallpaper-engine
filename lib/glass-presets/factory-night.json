@@ -5,6 +5,7 @@
   "values": {
     "themeMode": "glass",
     "glassThemeBase": "pure",
+    "glassScheme": "dark",
     "glassInnerCornersBeta": false,
     "glassBetaStatusDock": true,
     "thinkingIndicatorEnabled": true,
@@ -78,6 +79,7 @@
     "glassGlareScale": 100,
     "glassGlareBrightness": 100,
     "glassSettingsCardsClear": false,
+    "glassSettingsWindowClear": false,
     "glassOptics": false,
     "glassOpticsSurfaces": {},
     "glassSheenStrength": 100,

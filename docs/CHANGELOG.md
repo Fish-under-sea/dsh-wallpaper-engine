@@ -14,7 +14,27 @@
 > 完整逐提交历史见 GitHub Commits / Releases；升级前置条件见 [`UPGRADING.md`](./UPGRADING.md)。
 > `test/verify-scene-live.mjs` 这一类判据条数**只记该条写作当时的实测总数**（如 466 / 465），不是现在的总数 —— 后续条目会往上加（现为 502）；照原文保留，好让它与当次提交对得上。
 
-### v1.5.2（外观与玻璃重构 · 安全加固 · 助手回复气泡 · 对话区薄纱 · 第 8 套预设，2026-12-04）
+### 未发布（玻璃主题浅色档，#514，2026-12-07）
+
+- **新增：玻璃主题可以切浅色档（隐藏高级项，默认关）**。壁纸在台时，玻璃主题此前固定为「深色底 + 浅色字」（v1.5.2 的外观重构就是为了保证壁纸上的可读性），浅色玻璃没有入口。现在入口在 设置 → 外观 → 液态玻璃与圆角 → 高级与兼容 →「浅色玻璃（实验）」；浅 / 深主题下该页签本来就被锁，这一行还按 `themeMode === "glass"` 与主题服务是否可用再 gate 一次（非分段渲染路径与侧栏同样隐藏）。切到浅 / 深主题时这一行隐藏、取值保留，回到玻璃主题按原档恢复。
+- **机制**：玻璃主题现在向宿主 `theme` 服务注册**两个** id —— `wallpaper-glass`（`colorScheme: dark`，历史默认）与 `wallpaper-glass-light`（`light`）；`glassScheme` 只回答「当前 setTheme 该落到哪个 id」。`register()` 同 id 二次注册会抛，所以两个 id 在 attach 时一次注册完、且必须早于 `theme/change` 订阅（register 自己会 publish 一次）。浅色档不是第三套配色：宿主按 `colorScheme` 摘掉 `body[data-ds-dark-theme]` 并换浅色令牌，样式表里既有的浅色基底与深色孪生自动接管 ⇒ **零 CSS 改动**。
+- **文字阴影**：深 / 浅**分档记忆**（localStorage 键后缀 `:light`）。浅色玻璃是深字，首次进入默认关（深字叠黑色阴影会糊）；切档时把旧档的选择记下、按新档的默认 / 记忆恢复一次，避免从深色玻璃带着黑阴影切过去。
+- **自愈**：`glassThemeReassert` 不再只看「模式是不是 glass」，还看「活动 id 是不是当前档的目标 id」⇒ 设置切了浅色、宿主还停在深色 id 时会拉回；`theme/change` 里「外部接管」的判据也从模式串改成**活动 id**（原写法 `"glass" !== "wallpaper-glass"` 恒成立，双 id 之后会把自己的一次切换误判成外部接管、多写一遍设置）。
+- **兜底**：老配置缺 `glassScheme` ⇒ 默认 `dark`，观感逐字节不变；宿主没有 theme 服务（旧版宿主）时整行隐藏，不会给出一个点了没反应的开关。
+- **本版不含「跟随系统」**：宿主在 `preference` 是自定义主题 id 时不会响应系统明暗切换（它的 `prefers-color-scheme` 监听只在 `preference === "system"` 时 publish），自动跟随需要插件自己挂媒体查询再切 id，留作后续。
+- **落地**：`glassScheme` 进设置真源（`KINDS` / `DEFAULTS` / `RESET_MODULES.glass` / `RESET_TABS.appearance` / `SETTINGS_NAMESPACES.appearance`），8 套出厂预设各补 `"glassScheme": "dark"`，设置夹具按 `--intend host:glassScheme --intend client:glassScheme` 重录；`verify-glass-theme` 改成双 id 断言（注册两次 / 浅档 setTheme / dispose 两次），`verify-scene-live` 的侧栏自由变量表补 `onGlassScheme`。
+
+### 未发布（#270 诊断：停顿归因、现场切片、多代轮转，2026-12-07）
+
+- **新增：`live-guard` 的 stall 行带 `via=` 与 `attr=`，把「主线程被占」拆成可归因的两半（#270）**。`longtask` 的 `attribution[].containerType` 以前只取了 `duration` 就扔掉 —— 现在 `attr=iframe` 表示长任务落在场景 / 网页渲染页（帧循环被饿死），`attr=window` 表示落在宿主窗口（DOM / 玻璃 / React 提交），`via=heartbeat` 表示只有心跳迟到、没有 longtask 记录，`via=loaf` 表示来自 LoAF。45 天来这条 issue 卡的就是这一格：没有它，1.2 s+ 的停顿只能停在「共享渲染线程」这个定位上，分不出该往哪一侧修。
+- **新增：LoAF（`long-animation-frame`）观察器**。比录 trace 省事：entry 直接给「哪个脚本 / 函数」（`fn=`）、`invoker` 与 style+layout 时长（`sl=`），不用装工具、不用开调试端口。与 longtask 在 1 s 内去重 —— 同一次停顿不会在档案里变两行。
+- **改：页面隐藏 / 壁纸未播放时的停顿改为 record-only**（`stall=…ms record-only hidden=0 playing=1 glass=on`）。旧实现第一行就 `return`，仪表恰好在最该记的那一刻缺席（报告人 2026-12-01 指出）。只留证据：不降帧、不写 `liveGuardUntil`，节流与玻璃关同规格但计数分开。
+- **改：诊断轮转从 1 代改为 3 代**（`http.jsonl` + `.1` + `.2`，目录硬上界 24 MB）。单代 8 MB 几小时就翻，冻结前后那几分钟会被下一批 `live-fps` 采样直接冲掉。
+- **新增：进入一次 stall 时另存现场切片** `~/.dsh-wallpaper-engine/diag/stall-<ts>.jsonl`。写的是宿主环形缓冲里最近 400 行（含请求记录、渲染页告警、客户端上报），10 s 节流、最多保留 10 份 —— 冻结那一刻主线程什么都写不出来，能保住的是它倒下之前的上下文。同一毫秒撞名时文件名追加 `-<n>`，绝不覆盖前一份现场。
+- **新增：宿主侧「客户端心跳沉默」检测**。整页冻结在档案里的形状是「什么都没写」，所以只能反过来记：`live-fps` 心跳若在上一条指示 `playing=1` 之后断流 ≥15 s（且 ≤5 min），下一条到达时先补一行 `client-silent gap=<ms>`。超过 5 分钟按关页 / 休眠 / 换壁纸处理，**不记** —— 宁愿漏也不要制造假现场。窗口门控在纯函数 `clientSilenceGap()` 里，判据可直接喂边界值。
+- **判据**：`verify-host-diag` 新增 S1–S4（触发 / 节流 / 只认 stall 行 / 份数上界，各配一个变异体）与 B5（多代轮转，`.2` 丢弃、`.1`→`.2`、base→`.1`）；`verify-scene-live` 新增三条（`via=`/`attr=`、record-only 在降帧之前、LoAF）；`verify-logging` 新增 R6（沉默窗口的 15 s / 5 min 边界 + 两条负对照）。
+
+
 
 > 本版包含一次较大的外观 / 玻璃重构和一轮安全加固；升级后设置入口与部分默认行为会变化，详见本节末尾「升级注意」。
 
