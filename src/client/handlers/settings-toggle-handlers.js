@@ -104,11 +104,12 @@ function onGlassThemeBase(baseId) {
  * 同时把文字阴影记到旧档、按新档的默认/记忆恢复一次（浅色玻璃是深字，黑阴影会糊）。
  */
 function onGlassScheme(next) {
-  const scheme = next === "light" ? "light" : "dark";
+  // #520：'auto'（跟随宿主浅/深偏好）与 'light' 都算合法档，其余一律 dark —— 与 schema 默认同口径。
+  const scheme = (next === "light" || next === "auto") ? next : "dark";
   if (selection && selection.glassScheme === scheme) return;
-  const from = typeof glassThemeCurrentScheme === "function" ? glassThemeCurrentScheme() : scheme;
+  // 文字阴影记忆的搬家**不在这里做**：glassThemeApply 会按「上一次落的档 → 目标档」搬一次。
+  // 两处都搬会把旧档的记忆覆盖成新档的值（swap 是「先记旧档、再取新档」）。
   setSetting("glassScheme", scheme);
-  if (typeof glassThemeSwapTextShadow === "function") glassThemeSwapTextShadow(from, scheme);
   try { if (typeof flushPersist === "function") flushPersist(); } catch { /* ignore */ }
   const applied = (typeof glassThemeApply === "function") ? glassThemeApply("glass", { explicit: true }) : false;
   if (!applied && typeof document !== "undefined" && document.body) {
@@ -138,11 +139,12 @@ function onThinkingIndicatorMode(mode) {
   applyEffects();
   emit();
 }
-function onThinkingIndicatorSize(px) {
+function onThinkingIndicatorSize(px, live) {
   const clamped = Math.max(28, Math.min(48, Math.round(Number(px) || 36)));
-  setSetting("thinkingIndicatorSize", clamped);
-  applyEffects();
-  emit();
+  // 滑块拖动档（第二参 live=true）只写值 + 应用样式，不 emit：否则每格都跑一遍
+  // 字体探针 / 样式表 / scrim 回流 + 整棵面板重渲染（见 client.js 的 commitLiveSetting）。
+  // 抬手那一次（onChange）仍走完整路径，面板与思考态图标在放手时对齐。
+  commitLiveSetting("thinkingIndicatorSize", clamped, live === true);
 }
 function onThinkingIndicatorPixelCrisp(on) {
   setSetting("thinkingIndicatorPixelCrisp", on === true);

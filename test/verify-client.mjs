@@ -441,7 +441,7 @@ const sandbox = {
   window: {
     __ModuleLoader__: { load: (h) => { cap.handoffs.push(h); } },
     setTimeout: (fn, ms) => {
-      const token = { fn, ms, cleared: false };
+      const token = { fn, ms, cleared: false, via: 'window' };
       rotationTimers.push(token);
       return token;
     },
@@ -452,13 +452,13 @@ const sandbox = {
   // 只用裸全局的代码路径（live 心跳、转码进度轮询）否则会静默抛错，
   // 让这类行为断言变成假绿。
   setTimeout: (fn, ms) => {
-    const token = { fn, ms, cleared: false };
+    const token = { fn, ms, cleared: false, via: 'bare' };
     rotationTimers.push(token);
     return token;
   },
   clearTimeout: (token) => { if (token) token.cleared = true; },
   setInterval: (fn, ms) => {
-    const token = { fn, ms, cleared: false, interval: true };
+    const token = { fn, ms, cleared: false, interval: true, via: 'interval' };
     rotationTimers.push(token);
     return token;
   },
@@ -4497,7 +4497,8 @@ setTimeout(async () => {
       const migratedV5 = sanitizeFromSchema({ settingsVersion: 5, glassColor: '#0d1524' }, 'host') || {};
       assert.deepEqual(migratedV5.glassColor, { light: '#0d1524', dark: '#0d1524' },
         'v5 老存档 ⇒ 迁移后玻璃色是一对');
-      assert.equal(migratedV5.settingsVersion, 8, '规范化后版本号盖成当前值');
+      assert.equal(migratedV5.settingsVersion, sanitizeFromSchema({}, 'host').settingsVersion,
+        '规范化后版本号盖成当前值（对照同一入口规范化空档的版本，不写死数字：抬版本时这条不该红）');
       // 读容忍的**真实入口**：带当前版本的档**不过迁移** ⇒ 标量只能由 `readGlassColors` 自己认。
       // ⚠️ 来路（ADR-0011 D6 之后）：**手改的 config.json**（本机那份就是标量 + 旧版本号，绕过迁移直传）、
       //    **作废后仍留在盘上的用户层旧预设**、以及测试台架自造的输入。
@@ -4675,14 +4676,16 @@ setTimeout(async () => {
     // 否则真正内嵌 MP4 的场景首屏会掉到静态帧（实测 35 个场景里有 3 个）。
     {
       const before = inventoryCalls.length;
-      const tick = rotationTimers.filter((t) => !t.cleared && t.ms === 3000);
+      // 只看 `window.setTimeout` 的 3000ms：sceneVideo 补拉走 window.setTimeout；
+      // 玻璃行状态探测走裸 setTimeout（同一沙箱，不能混为一谈）。
+      const tick = rotationTimers.filter((t) => !t.cleared && t.ms === 3000 && t.via === 'window');
       assert.ok(tick.length >= 1,
         '启动加载完 inventory 后必须安排一次 sceneVideo 时序补拉（3000ms 定时器）');
       for (const t of tick) { t.cleared = true; t.fn(); }
       await new Promise((r) => { setTimeout(r, 40); });
       assert.equal(inventoryCalls.length, before + 1,
         'sceneVideo 补拉必须真的重拉一次 inventory');
-      assert.ok(!rotationTimers.some((t) => !t.cleared && t.ms === 3000),
+      assert.ok(!rotationTimers.some((t) => !t.cleared && t.ms === 3000 && t.via === 'window'),
         'sceneVideo 补拉只做一次：补拉自身不得再排定时器（否则变成轮询）');
       console.log('sceneVideo 时序补拉（一次 · 不自触发）: ok');
     }
