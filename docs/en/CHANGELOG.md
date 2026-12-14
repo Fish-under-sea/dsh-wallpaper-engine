@@ -16,6 +16,10 @@
 >
 > Counts such as `test/verify-scene-live.mjs` `(466)` record the **total at the moment that entry was written**, not the current total (later entries push it up — it is 502 now); they are kept verbatim so each entry still matches its own commit.
 
+### Unreleased
+
+- **New: per-model assistant avatar (#410).** A "Per-model assistant avatar" switch (off by default) at the bottom of Extensions → Custom session avatars lets each model carry its own assistant face, swapped live when you change models; unconfigured models fall back to the global one, and your own avatar is untouched. The key is `<provider>/<model>` (readable, no reasoning effort), images live in the same `avatars/` directory under a `model-` prefix, unbinding never deletes a file, and orphans are reclaimed against the current reference set (startup sweep + panel action) so a file shared by two models survives. The new keys join the `mascot` namespace and the preset **exclusion** set (applying a preset neither wipes the table nor silently disables the feature). With the switch off, behaviour is byte-for-byte what it was.
+
 ### v1.5.4 (DSH 0.3 compatibility · security hardening · stutter/CPU cleanup · idle yield · web-wallpaper completion · conversation cut, 2026-12-13)
 
 > This release closes out DSH 0.3 compatibility, web-wallpaper first frames and persisted web-wallpaper state, the wallpaper-token security fix, a round of stutter and background-CPU cleanup, an idle "someone left" yield for the desktop shell, and the conversation-bottom cut. DSH 0.2 remains supported; the behaviour changes worth knowing are in `UPGRADING.md` under 1.5.4.

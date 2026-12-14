@@ -286,14 +286,15 @@ check('这 9 族在 `lib/routes/` 里零残留', stillInMain.length === 0, still
   check('门面 applyView 的键集恰好 = 服务面 `apply` 的 15 键，且全部来自同一次会话', v.length === 0, v.join('；'));
 }
 
-// ⑥ 路由账：总条目 53（1.5.x 各子包路由 + 上游路由；根 `/diag` 已随 issue #507 撤销），
-// 这 9 族贡献 22 条（`/slides` 族新增 1 条），全部挂在包内；另含思考态动图 `/thinking-gif` 1 条
+// ⑥ 路由账：总条目 54（1.5.x 各子包路由 + 上游路由；根 `/diag` 已随 issue #507 撤销），
+// 这 9 族贡献 22 条（`/slides` 族新增 1 条），全部挂在包内；另含思考态动图 `/thinking-gif` 1 条。
+// 54 = 53 + 按模型的助手头像族（`/avatar-model` 的四条：查看 / 导入 / 解绑 / 回收）。
 {
   const idx = buildIndex();
   const total = idx.routes.length;
   const owned = idx.routes.filter((r) => TOKEN_FAMILY_FILES.includes(r.src));
-  // 53 → 54：空闲阈值那条只读路由（#525）新增一条；这里只是索引快照，随新增路由同步。
-  check('路由索引总条目 = 54（根 `/diag` 撤销后；9 族只换模块不换路径集合；#525 新增空闲阈值路由）', total === 54, '实测 ' + total + ' 条');
+  // #525 新增空闲路由，目标分支另含 `/about-qr`，头像改动新增 `/avatar-model`。
+  check('路由索引总条目 = 55（合并目标 main 的 idle/about 路由与按模型头像路由）', total === 55, '实测 ' + total + ' 条');
   check('9 族的 22 条路由全部挂在包内（索引 src = packages/…；`slides` 复用媒体 token 表）', owned.length === 22, '实测 ' + owned.length + ' 条');
 }
 

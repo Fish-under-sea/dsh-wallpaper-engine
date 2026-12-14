@@ -14,6 +14,62 @@
  *      所以滑块走 commitLiveSetting 的 live 档时要额外 syncAvatarLayer() —— 那条约定留在原地未改。
  */
 
+// ── 按模型的助手头像（扩展一号模块里的子节）────────────────────────────────────
+/** 总开关：只影响"助手侧要不要按模型取脸"与这一节的展开，默认关。 */
+function onAvatarModelEnabled(e) { setSetting("avatarModelEnabled", e.target.checked); emit(); }
+/**
+ * 给某个模型导入头像：与全局那两张走**同一条裁切 / 压缩腿**，只有落点不同
+ * （`/avatar-model?key=…`），结果写进 `avatarModelImages` 那一项。
+ * 在途态复用 `avatarBusy`（值 = 模型键），面板据此显示"导入中…"。
+ */
+function onAvatarModelPick(modelKey) {
+  if (!modelKey) return;
+  pickImageFile((file) => onAvatarModelFileChosen(modelKey, file), AVATAR_PICK_ACCEPT);
+}
+async function onAvatarModelFileChosen(modelKey, file) {
+  if (!file) return;
+  const type = String(file.type || "").toLowerCase();
+  const known = (IMAGE_DIRECT_ACCEPT + "," + IMAGE_RASTER_ACCEPT).split(",");
+  if (type && !known.includes(type)) {
+    setTransient("avatarError", weT("仅支持 JPG / PNG / WebP / SVG / GIF / BMP / AVIF 图片"));
+    emit();
+    return;
+  }
+  setTransient("avatarBusy", modelKey);
+  setTransient("avatarError", "");
+  emit();
+  try {
+    const src = await decodeImageFile(file);
+    const shrunk = await downscaleDecoded(src, AVATAR_IMPORT_MAX_EDGE, file, true);
+    const name = "avatar-model." + (shrunk.blob.type === "image/png" ? "png" : "webp");
+    const blob = (typeof File === "function")
+      ? new File([shrunk.blob], name, { type: shrunk.blob.type })
+      : shrunk.blob;
+    const posted = await postImageAsset("/avatar-model?key=" + encodeURIComponent(modelKey), blob, weT("模型头像"));
+    if (!posted.ok) throw new Error(posted.error);
+    const next = Object.assign({}, selection.avatarModelImages);
+    next[modelKey] = posted.name;
+    setSetting("avatarModelImages", next);
+    setTransient("avatarBusy", "");
+    emit();
+    // 旧文件可能已无引用：回收是幂等的，失败不影响导入本身（下一轮启动清扫兜底）。
+    apiFetch("/avatar-model/gc", { method: "POST", parse: "always" }).catch(() => { /* ignore */ });
+  } catch (err) {
+    setTransient("avatarBusy", "");
+    setTransient("avatarError", weT("导入失败：{error}", { error: err && err.message ? err.message : String(err) }));
+    emit();
+  }
+}
+/** 解绑某个模型：只改设置（宿主那边不删文件，回收由 gc 统一做）。 */
+function onAvatarModelClear(modelKey) {
+  if (!modelKey) return;
+  const next = Object.assign({}, selection.avatarModelImages);
+  delete next[modelKey];
+  setSetting("avatarModelImages", next);
+  emit();
+  apiFetch("/avatar-model/gc", { method: "POST", parse: "always" }).catch(() => { /* ignore */ });
+}
+
 // ── 「扩展」页签（一号模块：自定义会话头像）的处理器 ────────────────────────────
 // 控件只报事件，写设置 + 重渲染都在这里。装饰层（src/extensions/avatar-layer.js）每收到一次 emit
 // 就按当前设置重画一遍，所以：开关 / 导入 / 清除走完整路径（emit）；两个滑块走

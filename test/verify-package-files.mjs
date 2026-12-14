@@ -535,8 +535,8 @@ async function main() {
     // verify 124→125 / all 138→139：新增 `test/verify-glass-hot-path.mjs`（#531 消息热路径
     //     :has() 清零 + glass-hot-dom.js 运行时镜像行为）。
     // ⚠️ 各分支都在 119/120 的基础上加守卫，合流后以 `node test/run-guards.mjs <组> --list-json`
-    //    现算为准（当前实测 verify 125 / all 139），别照抄任一侧的历史值。
-    const CHAIN_FLOOR = { verify: 125, docs: 6, smoke: 7, all: 139 };    /** 地板表与 GROUPS 的对齐体检：键名必须与**组名**逐一对齐（纯函数 ⇒ 负对照可直接喂）。 */
+    //    现算为准（当前实测 verify 126 / all 140），别照抄任一侧的历史值。
+    const CHAIN_FLOOR = { verify: 126, docs: 6, smoke: 7, all: 140 };    /** 地板表与 GROUPS 的对齐体检：键名必须与**组名**逐一对齐（纯函数 ⇒ 负对照可直接喂）。 */
     const floorGaps = (groups, floors) => groups.map(([, g]) => g).filter((g) => !Number.isInteger(floors[g]));
     const problems = floorGaps(GROUPS, CHAIN_FLOOR).map((g) => '地板表缺组 ' + g
       + '（键名要写**组名**：`verify`/`docs`/`smoke`/`all`，不是脚本键名 `verify:docs`/`verify:all`）');

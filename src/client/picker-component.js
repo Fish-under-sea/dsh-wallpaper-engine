@@ -696,6 +696,18 @@ function WallpaperPicker() {
     // 名单与"真的会动"必须同源，否则会出现点了没反应的滑杆。它与「界面元素跟随」互不依赖。
     parallaxPluginSlots: sel.parallaxPlugin === true ? weDiscoveredGroupsOf('parallax').sort() : [],
     onAvatarEnabled, onAvatarSize, onAvatarRadius, onAvatarAiRepeatRows, onAvatarPick, onAvatarClear,
+    // 按模型的助手头像：开关 / 逐模型导入 / 解绑，以及"有哪些模型可选"。
+    // 选项来自宿主模型目录（`selection.inventory.models`，由宿主在清单里下发）；
+    // 目录缺席 ⇒ 空表 ⇒ 面板只列已配置过的模型（用户配好的东西仍能看见、能删）。
+    onAvatarModelEnabled, onAvatarModelPick, onAvatarModelClear,
+    modelOptions: Array.isArray(selection.inventory && selection.inventory.models)
+      ? selection.inventory.models
+        .filter((m) => m && typeof m.provider === "string" && typeof m.id === "string")
+        .map((m) => ({
+          key: m.provider + "/" + m.id,
+          label: (m.name && String(m.name)) || (m.provider + " / " + m.id),
+        }))
+      : [],
     onAssistantBubbleEnabled, onAssistantBubbleSetting, onAssistantBubbleSwitch,
     // 上传裁切：几何在这里现算（唯一实现），渲染器只读结果。
     onAvatarCropZoom, onAvatarCropDrag, onAvatarCropWheel, onAvatarCropConfirm, onAvatarCropCancel: closeAvatarCrop,
