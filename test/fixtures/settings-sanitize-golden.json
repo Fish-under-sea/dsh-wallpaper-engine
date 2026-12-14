@@ -223,7 +223,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -438,7 +440,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -671,7 +675,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": "__null__"
     },
@@ -905,7 +911,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": "__null__"
     },
@@ -1139,7 +1147,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": "__null__"
     },
@@ -1365,7 +1375,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -1580,7 +1592,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -1862,7 +1876,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -2077,7 +2093,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -2404,7 +2422,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -2619,7 +2639,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -2845,7 +2867,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -3060,7 +3084,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -3300,7 +3326,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -3515,7 +3543,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -3755,7 +3785,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -3970,7 +4002,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -4197,7 +4231,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -4412,7 +4448,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -4644,7 +4682,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -4859,7 +4899,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -5088,7 +5130,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -5303,7 +5347,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -5539,7 +5585,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -5754,7 +5802,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -6055,7 +6105,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -6295,7 +6347,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -6520,7 +6574,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -6735,7 +6791,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -6960,7 +7018,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "wallpaper-42",
@@ -7175,7 +7235,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     },
     {
@@ -7401,7 +7463,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       },
       "host": {
         "id": "",
@@ -7616,7 +7680,9 @@
         "glassBetaStatusDock": true,
         "glassSettingsCardsClear": false,
         "glassSettingsWindowClear": false,
-        "glassScheme": "dark"
+        "glassScheme": "dark",
+        "avatarModelEnabled": false,
+        "avatarModelImages": {}
       }
     }
   ]

@@ -16,6 +16,10 @@
 >
 > Counts such as `test/verify-scene-live.mjs` `(466)` record the **total at the moment that entry was written**, not the current total (later entries push it up — it is 502 now); they are kept verbatim so each entry still matches its own commit.
 
+### Unreleased
+
+- **New: per-model assistant avatar (#410).** A "Per-model assistant avatar" switch (off by default) at the bottom of Extensions → Custom session avatars lets each model carry its own assistant face, swapped live when you change models; unconfigured models fall back to the global one, and your own avatar is untouched. The key is `<provider>/<model>` (readable, no reasoning effort), images live in the same `avatars/` directory under a `model-` prefix, unbinding never deletes a file, and orphans are reclaimed against the current reference set (startup sweep + panel action) so a file shared by two models survives. The new keys join the `mascot` namespace and the preset **exclusion** set (applying a preset neither wipes the table nor silently disables the feature). With the switch off, behaviour is byte-for-byte what it was.
+
 ### v1.5.3 (light glass & the "For light wallpapers" preset · theme bases grow to eight · adjustable glare · stutter and freeze overhaul · batch import · sidebar sections · raw scene quality · stall diagnostics, 2026-12-10)
 
 > This is the **closing release** after the 1.5.2 appearance rebuild: glass goes from "dark only" to three tones, a light factory sample arrives, and a round of long-session freezes / settings-page lockups / caches that only ever grew is fixed. Every default still sits on the "looks identical after upgrading" side.

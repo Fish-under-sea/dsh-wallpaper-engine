@@ -257,7 +257,73 @@ function avatarOverflowRow(sel, acts) {
 }
 
 /**
- * 扩展岛：总开关 → 两方各自的头像行 → 大小 → 圆角强度。
+ * 「按模型区分助手头像」这一节（默认关）。
+ *
+ * 设计口径（issue #410 里维护者对齐的那三条）：默认关、界面零变化、不做重型管理页 ——
+ * 所以这一节只是**在现有模块底下多一行开关**，打开后才逐模型列出。
+ *
+ * 三个数据来源分工明确：
+ *   · 当前在配哪个模型 ← `resolveModelKey()`（DOM 两段属性优先、缺席回落最近观测值）；
+ *   · 有哪些模型可配   ← `ctx.modelOptions`（由 client.js 从宿主 llm 目录取；不可用时是空表）；
+ *   · 某个模型配了什么 ← `sel.avatarModelImages`（设置真源）。
+ *
+ * ⚠️ 目录不可用时**只列已配置过的模型**（不是整段不画）：用户配好的东西必须还能看见、能改、能删，
+ * "整段消失"等于让他无法撤销。
+ */
+function avatarModelSection(sel, acts) {
+  if (acts.componentVisible === false) return null;
+  const on = sel.avatarModelEnabled === true;
+  const key = typeof resolveModelKey === "function" ? resolveModelKey() : "";
+  const table = (sel.avatarModelImages && typeof sel.avatarModelImages === "object"
+    && !Array.isArray(sel.avatarModelImages)) ? sel.avatarModelImages : {};
+  const options = Array.isArray(acts.modelOptions) ? acts.modelOptions : [];
+  // 行 = 目录里的模型 ∪ 已配置过的模型（后者保证目录不可用时仍可撤销）。
+  const keys = [];
+  for (const o of options) if (o && o.key && !keys.includes(o.key)) keys.push(o.key);
+  for (const k of Object.keys(table)) if (!keys.includes(k)) keys.push(k);
+  const labelOf = (k) => {
+    const hit = options.find((o) => o && o.key === k);
+    return hit && hit.label ? hit.label : k;
+  };
+  const rows = keys.map((k) => {
+    const name = table[k];
+    return React.createElement("div", { className: "we-picker__ctl we-picker__ctl--wrap", key: "avatar-model-" + k },
+      React.createElement("span", { className: "we-picker__hint", key: "avatar-model-cur" },
+        k === key ? weT("当前模型：{model}（当前）", { model: labelOf(k) })
+          : weT("模型：{model}", { model: labelOf(k) })),
+      name
+        ? React.createElement("img", {
+          className: "we-avatar-preview__img", src: apiUrl("/avatar-model/" + encodeURIComponent(name)),
+          alt: "", draggable: false, width: 24, height: 24,
+        })
+        : null,
+      React.createElement("button", {
+        className: "we-btn", type: "button",
+        onClick: () => acts.onModelPick(k),
+      }, name ? weT("替换图片…") : weT("导入图片…")),
+      name
+        ? React.createElement("button", {
+          className: "we-btn", type: "button",
+          onClick: () => acts.onModelClear(k),
+        }, weT("清除"))
+        : null,
+    );
+  });
+  return React.createElement(React.Fragment, { key: "avatar-model" },
+    switchRow(weT("按模型区分助手头像"), on, acts.onModelEnabled,
+      { key: "avatar-model-on", hint: weT("每个模型一张脸，切换模型时助手的头像跟着换（默认关）") }),
+    on && React.createElement("span", { className: "we-picker__hint", key: "avatar-model-what" },
+      key
+        ? weT("当前选中：{model}", { model: labelOf(key) })
+        : weT("还没识别到当前模型 —— 打开一个会话后再回来设置。")),
+    on && !options.length && React.createElement("span", { className: "we-picker__hint", key: "avatar-model-noopts" },
+      weT("暂时读不到模型列表：下面只列出已经配过头像的模型。")),
+    on && rows,
+  );
+}
+
+/**
+ * 扩展岛：总开关 → 两方各自的头像行 → 大小 → 圆角强度 → （按模型区分助手头像）。
  * @param {{sel:object}} ctx 见文件头契约
  */
 function renderAvatarIsland(ctx) {
@@ -284,6 +350,14 @@ function renderAvatarIsland(ctx) {
       sel.avatarAiRepeatRows, onAvatarAiRepeatRows, weT("条"), "avatar-ai-repeat",
       { tooltip: weT("每过这么多条可见的思考 / 工具调用 / 回复，就在下一条助手消息前再显示一次头像。1 = 每条都显示，越大越稀。") }),
     on && avatarOverflowRow(sel, { onAutoCompress: ctx.onAvatarAutoCompress }),
+    // 按模型区分助手头像：只在总开关开着时有意义（关着时整页只剩总开关，与别的模块同口径）。
+    on && avatarModelSection(sel, {
+      componentVisible: true,
+      modelOptions: ctx.modelOptions,
+      onModelEnabled: ctx.onAvatarModelEnabled,
+      onModelPick: ctx.onAvatarModelPick,
+      onModelClear: ctx.onAvatarModelClear,
+    }),
     on && sel.avatarError
       && React.createElement("div", { className: "we-picker__hint we-avatar-error", key: "avatar-err" }, sel.avatarError),
     // 裁切弹窗：只在"已选好图、还没确认"时画。

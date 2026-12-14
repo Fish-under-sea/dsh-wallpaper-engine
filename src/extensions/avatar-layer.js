@@ -202,6 +202,27 @@ function avatarImageUrl(side, selLike) {
   return apiUrl('/avatar/' + side + '?v=' + encodeURIComponent(name));
 }
 
+/**
+ * 助手那一侧**按模型**的头像 URL：有该模型的覆盖就返回 `/avatar-model/<文件名>`，否则空串。
+ *
+ * 为什么用户侧不参与：模型换的是"对面是谁"，不是"我是谁"（用户口径：用户侧不变）。
+ * 为什么返回空串而不是直接回落全局：调用方（`avatarFillNode`）本来就有"拿不到就画内置默认 /
+ * 全局那张"的完整兜底链，这里只回答"模型这一层有没有话说"，不复制下游的降级逻辑。
+ *
+ * 解析链：当前模型键（`resolveModelKey`）→ 该键在 `avatarModelImages` 里的文件名 →
+ * 宿主 `/avatar-model/<name>`。开关关着时 `modelAvatarFileFor` 恒返回空串 ⇒ 与改动前逐字节一致。
+ */
+function avatarModelImageUrl(selLike, keyLike) {
+  const sel = selLike || selection;
+  const key = keyLike === undefined
+    ? (typeof resolveModelKey === 'function' ? resolveModelKey() : '')
+    : keyLike;
+  if (!key) return '';
+  const name = typeof modelAvatarFileFor === 'function' ? modelAvatarFileFor(sel, key) : '';
+  if (!name) return '';
+  return apiUrl('/avatar-model/' + encodeURIComponent(name));
+}
+
 /** 字符串版默认头像（DOM 的 innerHTML 用）。 */
 function avatarGlyphSvgString(side, size) {
   const parts = AVATAR_GLYPH_PARTS[side] || AVATAR_GLYPH_PARTS.user;
@@ -238,7 +259,9 @@ function renderAvatarGlyph(side, size) {
  * （size/round 只改 body 变量，与节点内容无关），所以这些早退是热路径的一部分。
  */
 function avatarFillNode(node, side) {
-  const url = avatarImageUrl(side);
+  // 助手侧先问"这个模型有没有自己的脸"，没有才用全局那张（用户侧不参与，见 avatarModelImageUrl）。
+  const modelUrl = side === 'ai' ? avatarModelImageUrl() : '';
+  const url = modelUrl || avatarImageUrl(side);
   // 这一方这张图**试过且失败**（宿主行关了 / 导入的文件被删）⇒ 本轮按"没设置过"画内置头像；
   // URL 不变就不再重试，URL 变了（换了一张图）自然重试。
   const failed = url && node.getAttribute(AVATAR_IMG_FAILED) === url;

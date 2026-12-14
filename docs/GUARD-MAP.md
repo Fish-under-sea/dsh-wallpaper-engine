@@ -5,7 +5,7 @@
 > 口径：只统计守卫**代码**里真正碰到的模块（先剥注释），并区分"直接读源文件"与"隔着产物 `lib/client.js`"。
 > 写法：字面量路径 / `join(...)` 拼接 / 唯一 basename / 产物配方 / **前缀族读法** `scopeFiles|scopeText(<前缀>)` / **经共享族助手读**（`import { panelText } from './tools/src-scope.mjs'` + 真调用；族口径封在那个库里，见 `docs/CODE-STRUCTURE.md` §12「同时是守卫的库」）/ **真源定位读**（`locate('符号')` / `locateFile('文件名')`，`test/tools/source-locator.mjs`：符号唯一声明在哪就是读了哪个模块）。
 
-模块面 269 个 · 守卫 152 个
+模块面 271 个 · 守卫 153 个
 
 ## 守卫 → 模块
 
@@ -26,6 +26,7 @@
 | `verify-api-client.mjs` | `src/client.js` `src/core/api-client.js` `src/panel-tabs.js` `src/wallpaper/app-mount.js` | ✅ |
 | `verify-asset-paths.mjs` | `lib/media/media-dirs.js` `lib/upload-dir.js` `lib/we-assets.js` |  |
 | `verify-avatar-interval-and-rotation.mjs` | `lib/fs-paths.js` `lib/inventory.js` `lib/media/image-preview.js` `lib/media/media-size.js` `lib/serve.js` `lib/settings-schema.js` `lib/upload-dir.js` `lib/upload-store.js` `packages/media-bridge/lib/routes/inventory.js` `packages/media-bridge/lib/routes/media-bytes.js` `packages/media-bridge/src/wallpaper-rotation-section.js` `src/client.js` `src/client/audio-playback.js` `src/client/confirm-rows.js` `src/client/handlers/assistant-bubble-handlers.js` `src/client/handlers/avatar-ext-handlers.js` `src/client/handlers/color-handlers.js` `src/client/handlers/dir-settings.js` `src/client/handlers/glass-preset-handlers.js` `src/client/handlers/image-assets.js` `src/client/handlers/library-handlers.js` `src/client/handlers/library-tab-handlers.js` `src/client/handlers/media-prep-handlers.js` `src/client/handlers/playback-handlers.js` `src/client/handlers/props-panel.js` `src/client/handlers/reset-and-accent-handlers.js` `src/client/handlers/rotation-crud.js` `src/client/handlers/selection-filters.js` `src/client/handlers/settings-toggle-handlers.js` `src/client/handlers/star-count.js` `src/client/handlers/transition-handlers.js` `src/client/handlers/upload-handlers.js` `src/client/handlers/url-source.js` `src/client/handlers/workshop-handlers.js` `src/client/media-frame.js` `src/client/pet-link-facade.js` `src/client/picker-component.js` `src/client/picker-tabs.js` `src/client/plugin-apply.js` `src/client/rope-dock.js` `src/client/rotation.js` `src/client/skin-interop.js` `src/client/update-notice.js` `src/extensions/avatar-layer.js` `src/extensions/ext-avatar.js` `src/wallpaper/video-layer.js` |  |
+| `verify-avatar-model.mjs` | `lib/settings-schema.js` `packages/mascot-avatar/lib/routes/avatar-model.js` `src/core/model-key.js` `src/extensions/avatar-layer.js` |  |
 | `verify-body-caps.mjs` | `lib/http-body.js` `packages/media-bridge/lib/routes/upload.js` | ✅ |
 | `verify-bridge-ci.mjs` | — |  |
 | `verify-bundle-rows.mjs` | `lib/host-boot.js` `lib/index.js` `lib/kernel/component-session.js` `lib/kernel/host-kernel.js` `lib/subpackage-boot.js` |  |
@@ -217,7 +218,7 @@
 | `lib/routes/workshop.js` | 1 | `verify-workshop` |
 | `lib/scene-manifest.js` | 2 | `verify-scene-probe` `verify-scene` |
 | `lib/serve.js` | 3 | `verify-avatar-interval-and-rotation` `verify-logging` `verify-scene-live` |
-| `lib/settings-schema.js` | 22 | `verify-adapter` `verify-avatar-interval-and-rotation` `verify-client` `verify-component-fonts` `verify-contracts` `verify-extra-glass` `verify-fontset` `verify-glass-boot-hold` `verify-glass-code-banner` `verify-glass-compat` `verify-glass-composer-native` `verify-glass-optics` `verify-glass-surfaces` `verify-module-layout` `verify-perf-metrics` `verify-picker-model` `verify-presets` `verify-scene-live` `verify-settings-namespaces` `verify-system-fonts` `verify-theme-layer` `verify-we-folders` |
+| `lib/settings-schema.js` | 23 | `verify-adapter` `verify-avatar-interval-and-rotation` `verify-avatar-model` `verify-client` `verify-component-fonts` `verify-contracts` `verify-extra-glass` `verify-fontset` `verify-glass-boot-hold` `verify-glass-code-banner` `verify-glass-compat` `verify-glass-composer-native` `verify-glass-optics` `verify-glass-surfaces` `verify-module-layout` `verify-perf-metrics` `verify-picker-model` `verify-presets` `verify-scene-live` `verify-settings-namespaces` `verify-system-fonts` `verify-theme-layer` `verify-we-folders` |
 | `lib/shim-seed.js` | 2 | `verify-lazy-engine-dir` `verify-scene-live` |
 | `lib/startup-sweep.js` | 1 | `verify-scene-live` |
 | `lib/steam-discovery.js` | 2 | `verify-steam-discovery` `verify-we-install-probe` |
@@ -259,6 +260,7 @@
 | `packages/glass/src/glass-surfaces.js` | 4 | `verify-glass-runtime` `verify-glass-surfaces` `verify-pet-sidebar-glass` `verify-scene-live` |
 | `packages/glass/src/glass.js` | 3 | `verify-client` `verify-glass-boot-hold` `verify-glass-surfaces` |
 | `packages/mascot-avatar/lib/index.js` | 0 | **（无）** |
+| `packages/mascot-avatar/lib/routes/avatar-model.js` | 1 | `verify-avatar-model` |
 | `packages/mascot-avatar/lib/routes/avatar.js` | 1 | `verify-contracts` |
 | `packages/mascot-avatar/lib/routes/mascot.js` | 1 | `verify-contracts` |
 | `packages/media-bridge/lib/backend.js` | 3 | `verify-cache-dir` `verify-contracts` `verify-media-bridge` |
@@ -359,12 +361,13 @@
 | `src/client/update-notice.js` | 18 | `verify-about` `verify-avatar-interval-and-rotation` `verify-client` `verify-contracts` `verify-extra-glass` `verify-fontset` `verify-glass-surfaces` `verify-i18n` `verify-layer-ownership` `verify-occlusion-debounce` `verify-perf-metrics` `verify-picker-model` `verify-presets` `verify-scene-live` `verify-settings-yield` `verify-slideshow-client` `verify-theme-follow` `verify-transcode-state` |
 | `src/core/api-client.js` | 3 | `verify-api-client` `verify-contracts` `verify-occlusion-client` |
 | `src/core/host-bridge.js` | 1 | `verify-subpackage-client-half` |
+| `src/core/model-key.js` | 1 | `verify-avatar-model` |
 | `src/core/we-base.js` | 2 | `verify-composer-fixed-browser-case` `verify-scene-live` |
 | `src/core/we-cond.js` | 3 | `verify-client` `verify-fontset` `verify-scene-live` |
 | `src/effects.js` | 9 | `verify-adapter` `verify-client` `verify-component-fonts` `verify-glass-surfaces` `verify-glass-theme` `verify-scene-live` `verify-settings-yield` `verify-theme-layer` `verify-titlebar-anchor` |
 | `src/extensions/assistant-bubble-layer.js` | 0 | **（无）** |
 | `src/extensions/avatar-import.js` | 1 | `verify-scene-live` |
-| `src/extensions/avatar-layer.js` | 2 | `verify-avatar-interval-and-rotation` `verify-scene-live` |
+| `src/extensions/avatar-layer.js` | 3 | `verify-avatar-interval-and-rotation` `verify-avatar-model` `verify-scene-live` |
 | `src/extensions/ext-assistant-bubble.js` | 0 | **（无）** |
 | `src/extensions/ext-avatar.js` | 2 | `verify-avatar-interval-and-rotation` `verify-scene-live` |
 | `src/extensions/ext-perf.js` | 2 | `verify-perf-metrics` `verify-scene-live` |
