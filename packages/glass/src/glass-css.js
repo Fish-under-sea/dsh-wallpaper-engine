@@ -16,6 +16,9 @@
  * 拼装契约：本文件只有一个模板 CSS_GLASS（守卫的 cssBodyOf 按「主产物 + 玻璃产物」双工件
  * 拼接读取，顺序 = 本文件在玻璃包配方 inline[] 里的位置）。浏览器安全、纯数据、无顶层副作用
  * （注入动作在入口，不在这里）。
+ *
+ * #531：消息热路径的 :has() 已改为 glass-hot-dom.js 维护的 data-we-* 镜像；其余 :has()
+ * 的去留理由见该文件头注释。
  */
 // ── Text-surface readability floor (upstream #82) ───────────────────────────
 // The wallpaper may be dimmed/blended so it "does not dominate", but TEXT MUST
@@ -674,7 +677,7 @@ const CSS_GLASS = `
       inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),
       0 12px 40px rgba(0, 0, 0, var(--we-glass-shadow, 0.12));
   }
-  /* ── 思考触发条（TurnTriggerNodeView，DOM 锚点 section[data-turn-trigger]）──────────
+  /* ── 轮次触发回执（TurnTriggerNodeView，DOM 锚点 section[data-turn-trigger]）──────────
      ⚠️ 门 = 上游的「思考块液态玻璃」（属性 data-we-thinking-glass，默认关）：这一面是它
      **门下的**一员 —— 开关关着时下面整组不生效（宿主令牌不被接管、模糊不挂）⇒ 「关 = 逐字节
      现状」。与推理面不同：推理面「清底 + 无霜」（见上面那组），触发条**不清底、吃玻璃**
@@ -688,7 +691,7 @@ const CSS_GLASS = `
      ⚠️ -hover 必须一起接管：宿主 :hover 会换用它（回退是 --dsw-alias-interactive-bg-hover
      那种不透明灰）⇒ 不接管的话鼠标一悬停就盖掉玻璃。这里给它**同一配方、权重略高**
      （1.15，仍远不到不透明）⇒ 既保住玻璃又保留"可点"的悬停反馈。 */
-  body[data-we-thinking-glass][data-we-glass-page] {
+  body:not([data-we-off-thinking-trigger])[data-we-thinking-glass][data-we-glass-page] {
     --dsw-alias-turn-trigger-bg: color-mix(in srgb,
       var(--we-readability-base) calc(var(--we-readability-floor) * 100%),
       color-mix(in srgb, var(--we-surface-tint-light, #ffffff) calc(var(--we-thinking-trigger-alpha, var(--we-glass-alpha, 0.5)) * 0.9 * 100%), transparent) calc((1 - var(--we-readability-floor)) * 100%));
@@ -698,7 +701,7 @@ const CSS_GLASS = `
   }
   /* 深色档同形，只是釉色改用深色那一支（--we-surface-tint-dark）。多一层属性选择器
      （0,3,1）才顶得掉上面那条浅色定义 —— 与文件里其余「深色孪生」的做法一致。 */
-  body[data-ds-dark-theme][data-we-thinking-glass][data-we-glass-page] {
+  body:not([data-we-off-thinking-trigger])[data-ds-dark-theme][data-we-thinking-glass][data-we-glass-page] {
     --dsw-alias-turn-trigger-bg: color-mix(in srgb,
       var(--we-readability-base) calc(var(--we-readability-floor) * 100%),
       color-mix(in srgb, var(--we-surface-tint-dark, #000000) calc(var(--we-thinking-trigger-alpha, var(--we-glass-alpha, 0.5)) * 0.9 * 100%), transparent) calc((1 - var(--we-readability-floor)) * 100%));
@@ -710,7 +713,7 @@ const CSS_GLASS = `
      元素本身（与气泡 / 工具弹卡同形；不必像 [data-composer-card] 那样搬到 ::before）。
      底色走上面接管的 --dsw-alias-turn-trigger-bg（含 hover 档），所以这里只补
      "釉面高光 + 模糊" 两件事 —— 语法与上面那族逐字相同，读同一批 --we-* 变量。 */
-  body[data-we-thinking-glass][data-we-glass-page] [data-turn-trigger] {
+  body:not([data-we-off-thinking-trigger])[data-we-thinking-glass][data-we-glass-page] [data-turn-trigger] {
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05) 38%, rgba(255, 255, 255, 0.02));
     -webkit-backdrop-filter: blur(var(--we-thinking-trigger-blur, var(--we-blur, 16px))) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
     backdrop-filter: blur(var(--we-thinking-trigger-blur, var(--we-blur, 16px))) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
@@ -806,11 +809,11 @@ const CSS_GLASS = `
 
   /* Reasoning and file bars are fully clear; message fences and tool
      results use glass plates. Inner bodies never stack another background. */
-  body[data-we-glass-page][data-we-thinking-glass] {
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] {
     --dsw-alias-markdown-inline-code: var(--we-capsule-glass-fill);
   }
-  /* ⚠️ [data-turn-trigger]（思考触发条）**不在本组**：本仓把它做成了一个吃玻璃、可独立配置的
-     面（见上面「思考触发条」那一节 —— 接管宿主专属令牌 + 模糊载体，同在 data-we-thinking-glass
+  /* ⚠️ [data-turn-trigger]（轮次触发回执）**不在本组**：本仓把它做成了一个吃玻璃、可独立配置的
+     面（见上面「轮次触发回执」那一节 —— 接管宿主专属令牌 + 模糊载体，同在 data-we-thinking-glass
      门下）。两者"门共用、这面例外" ⇒ 推理面清底、触发条吃玻璃。 */
   body[data-we-glass-page][data-we-thinking-glass] [data-vcp-reasoning],
   body[data-we-glass-page][data-we-thinking-glass] [data-changed-files],
@@ -820,7 +823,7 @@ const CSS_GLASS = `
     backdrop-filter: none !important;
   }
   body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block,
-  body[data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div:has(> pre > code):has(> div > button[title="复制代码"]) {
+  body[data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div[data-we-vcp-code] {
     background: var(--we-chat-glass-fill) !important;
     -webkit-backdrop-filter: blur(var(--we-blur, 16px)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
     backdrop-filter: blur(var(--we-blur, 16px)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
@@ -875,7 +878,7 @@ const CSS_GLASS = `
      关闭表格可读底时，这组规则整体让回宿主。没有模糊载体，软件渲染共用这组规则。 */
   /* The host already clips overflow on its Markdown table wrapper. Round that
      clip so the collapsed-border table and its header are clipped together. */
-  body[data-we-glass-page][data-we-thinking-glass][data-we-table-readability] [data-chat-flow] div:has(> table:only-child) {
+  body[data-we-glass-page][data-we-thinking-glass][data-we-table-readability] [data-chat-flow] div[data-we-table-wrap] {
     border-radius: var(--dsw-radius-md, 12px);
   }
   /* A breakout wrapper can be wider than its table, so clip the table's own
@@ -914,8 +917,10 @@ const CSS_GLASS = `
   }
   /* The two chat navigation buttons reuse capsule mist and frost.
      Local fill tokens preserve native hover/disabled states and hit areas. */
-  body[data-we-glass-page][data-we-thinking-glass] [data-dsh-navbar] > button[data-vlln-load-older],
-  body[data-we-glass-page][data-we-thinking-glass] [data-slot="conversation.view"] button[class*="_toBottom"] {
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-dsh-navbar] > button[data-vlln-load-older],
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll] [class*="_older"] button,
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-slot="conversation.view"] button[class*="_toBottom"],
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll] button[class*="_toBottom"] {
     --dsw-alias-bg-layer-2: var(--we-capsule-glass-fill);
     --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--we-capsule-glass-fill) 96%, white);
     --dsw-alias-button-floating-fill: var(--we-capsule-glass-fill);
@@ -925,18 +930,23 @@ const CSS_GLASS = `
   }
   /* The sidebar's new-session button uses the same thin capsule glass.
      Scope the expanded button; keep its label, shortcut and collapsed state. */
-  body[data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] :not([class*="_collapsed"]) > button[class*="_newSession"] {
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] :not([class*="_collapsed"]) > button[class*="_newSession"],
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] [class*="_newSessionRow"] button[class*="_newSession"] {
     background: var(--we-capsule-glass-fill) !important;
     border-color: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.14)) !important;
     -webkit-backdrop-filter: blur(var(--we-inline-code-blur, 8px)) saturate(var(--we-saturate, 1.3)) brightness(var(--we-glass-brightness, 1.04));
     backdrop-filter: blur(var(--we-inline-code-blur, 8px)) saturate(var(--we-saturate, 1.3)) brightness(var(--we-glass-brightness, 1.04));
   }
-  body[data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] :not([class*="_collapsed"]) > button[class*="_newSession"]:hover {
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] :not([class*="_collapsed"]) > button[class*="_newSession"]:hover,
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] [class*="_newSessionRow"] button[class*="_newSession"]:hover {
     background: color-mix(in srgb, var(--we-capsule-glass-fill) 96%, white) !important;
   }
-  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] :not([class*="_collapsed"]) > button[class*="_newSession"],
-  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-dsh-navbar] > button[data-vlln-load-older],
-  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-slot="conversation.view"] button[class*="_toBottom"] {
+  body:not([data-we-off-capsule])[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] :not([class*="_collapsed"]) > button[class*="_newSession"],
+  body:not([data-we-off-capsule])[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-slot="sidebar"] [class*="_newSessionRow"] button[class*="_newSession"],
+  body:not([data-we-off-capsule])[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-dsh-navbar] > button[data-vlln-load-older],
+  body:not([data-we-off-capsule])[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll] [class*="_older"] button,
+  body:not([data-we-off-capsule])[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-slot="conversation.view"] button[class*="_toBottom"],
+  body:not([data-we-off-capsule])[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll] button[class*="_toBottom"] {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
@@ -944,7 +954,7 @@ const CSS_GLASS = `
      more coverage than a bubble. Root-local tokens clear headers/copy buttons
      without touching diff line highlights, syntax colours or sidebar tools. */
   body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-chat-flow-kind="context"] [data-context-injection-body],
-  body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"]:has([data-sample="bash"]) [data-terminal],
+  body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"][data-we-tool-bash] [data-terminal],
   body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"] [data-tool="read"] [data-read],
   body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"] [data-tool="grep"] [data-search="matches"],
   body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"] [data-variant="others"] [class*="_ioCard"],
@@ -959,7 +969,7 @@ const CSS_GLASS = `
     backdrop-filter: blur(var(--we-blur, 16px)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
   }
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-chat-flow-kind="context"] [data-context-injection-body],
-  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"]:has([data-sample="bash"]) [data-terminal],
+  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"][data-we-tool-bash] [data-terminal],
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"] [data-tool="read"] [data-read],
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"] [data-tool="grep"] [data-search="matches"],
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] [data-slot="tool.call.toolview"] [data-variant="others"] [class*="_ioCard"],
@@ -972,24 +982,24 @@ const CSS_GLASS = `
   /* Navbar history/message tips share one portal; native turn previews have
      their own root. Both reuse the tool plate without frosting child text. */
   body[data-we-glass-page][data-we-thinking-glass] > [data-vlln-preview],
-  body[data-we-glass-page][data-we-thinking-glass] [data-slot="conversation.view"] [class*="_preview"]:has(> [class*="_previewPrompt"]) {
+  body[data-we-glass-page][data-we-thinking-glass] [data-slot="conversation.view"] [class*="_preview"][data-we-preview-prompt] {
     background: var(--we-tool-glass-fill) !important;
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05) 38%, rgba(255, 255, 255, 0.02)) !important;
     -webkit-backdrop-filter: blur(var(--we-blur, 16px)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
     backdrop-filter: blur(var(--we-blur, 16px)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
   }
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] > [data-vlln-preview],
-  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-slot="conversation.view"] [class*="_preview"]:has(> [class*="_previewPrompt"]) {
+  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-slot="conversation.view"] [class*="_preview"][data-we-preview-prompt] {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
   /* Chromium's native scrollbar does not paint backdrop blur (stripe probe).
      Tint only this thumb, avoiding inherited tokens on nested scroll areas. */
-  body[data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll]::-webkit-scrollbar-thumb {
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll]::-webkit-scrollbar-thumb {
     background-color: rgba(var(--we-capsule-tint-rgb, 255, 255, 255), var(--we-inline-code-alpha, 0.10));
   }
-  body[data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll]::-webkit-scrollbar-thumb:hover,
-  body[data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll]::-webkit-scrollbar-thumb:active {
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll]::-webkit-scrollbar-thumb:hover,
+  body:not([data-we-off-capsule])[data-we-glass-page][data-we-thinking-glass] [data-conversation-scroll]::-webkit-scrollbar-thumb:active {
     background-color: rgba(255, 255, 255, calc(var(--we-inline-code-alpha, 0.10) + 0.04));
   }
 
@@ -999,7 +1009,7 @@ const CSS_GLASS = `
     --dsl-code-block-background: transparent;
     --dsl-code-block-banner-background-color: transparent;
   }
-  body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]),
+  body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > [data-we-code-banner-wrap],
   body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block [data-code-block-banner],
   body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block pre,
   body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block pre > code {
@@ -1019,22 +1029,23 @@ const CSS_GLASS = `
      z-index/圆角）全部归宿主，一个字不改。
      ⚠️ 只重铺 sticky 载体，不动 .banner 内部的 --dsl-code-block-banner-background-color
      （那条仍是 transparent）：板只有一层，正文里不出现第二条吸顶带。
-     判据锚点仍是 [data-code-block-banner]（宿主源码写死的属性，已在登记册
-     「会话流面」那一行里认领），作用域留在 [data-chat-flow] 内。 */
-  body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+     判据锚点仍是内层 [data-code-block-banner]（宿主源码写死的属性，已在登记册
+     「会话流面」那一行里认领）；#531 起由 glass-hot-dom.js 把它镜像成外层
+     [data-we-code-banner-wrap]，作用域留在 [data-chat-flow] 内且不再使用 :has()。 */
+  body[data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > [data-we-code-banner-wrap] {
     background-color: color-mix(in srgb,
       var(--we-readability-base) calc(var(--we-readability-floor) * 100%),
       color-mix(in srgb, var(--we-surface-tint-light, #ffffff) calc(var(--we-glass-alpha, 0.15) * 0.6 * 100%), transparent) calc((1 - var(--we-readability-floor)) * 100%)) !important;
     -webkit-backdrop-filter: blur(var(--we-blur, 16px)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01) !important;
     backdrop-filter: blur(var(--we-blur, 16px)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01) !important;
   }
-  body[data-ds-dark-theme][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+  body[data-ds-dark-theme][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > [data-we-code-banner-wrap] {
     background-color: color-mix(in srgb,
       var(--we-readability-base) calc(var(--we-readability-floor) * 100%),
       color-mix(in srgb, var(--we-surface-tint-dark, #0d1524) calc(var(--we-glass-alpha, 0.15) * 0.6 * 100%), transparent) calc((1 - var(--we-readability-floor)) * 100%)) !important;
   }
   /* 无模糊内核：同一条「近不透明 + 摘霜」政策也要落到这条吸顶带上。 */
-  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > [data-we-code-banner-wrap] {
     background-color: color-mix(in srgb, var(--we-readability-base) 92%, transparent) !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
@@ -1049,15 +1060,15 @@ const CSS_GLASS = `
      无副作用；② 只吃玻璃页门（同 composerNative）—— 默认配置（思考玻璃关）下打开也必须真不吸顶，
      否则开关画出来点了没反应（#474 评审）。
      原生值取宿主静态调色板（浅 neutral-bluish-50 / 深 neutral-bluish-850），与正文原生挡同组兜底。 */
-  body[data-we-code-banner-native][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+  body[data-we-code-banner-native][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > [data-we-code-banner-wrap] {
     background-color: var(--dsw-static-neutral-bluish-50, #f9fafb) !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
-  body[data-ds-dark-theme][data-we-code-banner-native][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+  body[data-ds-dark-theme][data-we-code-banner-native][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block > [data-we-code-banner-wrap] {
     background-color: var(--dsw-static-neutral-bluish-850, #2c2c2e) !important;
   }
-  body[data-we-code-banner-unstick][data-we-glass-page] [data-chat-flow] .md-code-block > :has(> [data-code-block-banner]) {
+  body[data-we-code-banner-unstick][data-we-glass-page] [data-chat-flow] .md-code-block > [data-we-code-banner-wrap] {
     position: static !important;
   }
   /* While the toolbar sticks, the original top edge of the backing plate
@@ -1067,7 +1078,7 @@ const CSS_GLASS = `
      这层裁切，圆角外侧透出滚过的代码就是宿主原貌 —— 用户要的正是「不要会动的圆角」。 */
   @supports (animation-timeline: view(block 0px)) and (animation-range: exit-crossing) {
     body[data-we-glass-page][data-we-thinking-glass]:not([data-we-thinking-native]):not([data-we-code-banner-native]):not([data-we-code-banner-unstick])
-      [data-conversation-scroll] [data-chat-flow] .md-code-block:has(> * > [data-code-block-banner]) {
+      [data-conversation-scroll] [data-chat-flow] .md-code-block[data-we-code-banner-block] {
       animation: we-code-block-clip auto linear both;
       animation-timeline: view(block 0px);
       animation-range: exit-crossing;
@@ -1085,15 +1096,15 @@ const CSS_GLASS = `
   }
   /* VCP uses inline fixed colours; its plain text follows the theme once its
      opaque canvas is removed. Native Shiki foregrounds above stay untouched. */
-  body[data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div:has(> pre > code):has(> div > button[title="复制代码"]) > pre {
+  body[data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div[data-we-vcp-code] > pre {
     background: transparent !important;
     color: var(--dsw-alias-label-primary) !important;
   }
-  body[data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div:has(> pre > code):has(> div > button[title="复制代码"]) > div {
+  body[data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div[data-we-vcp-code] > div {
     background: transparent !important;
     color: var(--dsw-alias-label-secondary) !important;
   }
-  body[data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div:has(> pre > code):has(> div > button[title="复制代码"]) > div > button {
+  body[data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div[data-we-vcp-code] > div > button {
     color: inherit !important;
   }
   body[data-we-glass-page][data-we-thinking-glass] [data-changed-files] {
@@ -1361,7 +1372,8 @@ const CSS_GLASS = `
           背景与模糊都没算出来"，与"锚点没选对"的现象完全一样，极易误判）；要并存必须拆成
           两条独立规则（一条失效只丢它自己）。
         ⇒ 结论二：**嵌套 :has()**（:has() 里再套 :has()）本壳层的 Chromium 不接受（会抛异常）；
-          左栏那条能用是因为它是**单层** :has(> [data-slot="sidebar"]) —— 别把左栏的经验外推。
+          不要把任何嵌套 :has() 并进规则列表。左栏座位仍是**单层** :has(> [data-slot="sidebar"])，
+          它能用不代表嵌套写法可用 —— 别把左栏的经验外推（它也不在消息祖先链上，不参与 #531）。
         探针失效的兜底将来若要加，必须**另起一条规则**，不得并进逗号列表。
      ⚠️ **本块的结构分工**：底色 / 釉光 / accent 在下面这条 ::before；模糊在紧随其后的
         ::after —— 为什么必须分两层、绘制顺序、以及 fixed 包含块的坑，见那条规则的注释。
@@ -1771,9 +1783,10 @@ const CSS_GLASS = `
      ⚠️ 遮罩令牌只能挂 body：宿主 Modal 遮罩节点没有稳定类名，也不是对话框的后代，挂不到
      单个节点上。代价是开关期间从设置页再弹出的其它 role="dialog" 也会继承透明遮罩 —— 已知
      边界；宿主若提供遮罩锚点，应收窄到那个节点。
-     ⚠️ 性能：两条 body 级 :has() 会进入样式失效传播；匹配只在设置页挂载/卸载、开关翻转与
-     壁纸引擎分区切换时变化（设置窗打开期间内容基本静态）。后续若样式重算回归，优先复测这里。 */
-  body[data-we-glass-page][data-we-glass-window]:not([data-we-glass-fallback]):has([role="dialog"][data-we-surface-runtime="settings-window"] [data-slot="settings.section"] .we-picker[data-we-settings-window-clear]) {
+     ⚠️ #531：旧写法是 body:has(设置窗里的 picker)，subject 是 body ⇒ 消息流每帧都要重算。
+     现在由 glass-hot-dom.js 把「设置窗里存在该 picker」镜像成 body[data-we-settings-window-mask-clear]，
+     样式表只做普通属性匹配；picker 挂载 / 卸载时标记同步。 */
+  body[data-we-glass-page][data-we-glass-window]:not([data-we-glass-fallback])[data-we-settings-window-mask-clear] {
     --dsw-alias-bg-mask-1: transparent;
   }
   body[data-we-glass-page][data-we-glass-window]:not([data-we-glass-fallback]) [role="dialog"]:has([data-slot="settings.section"] .we-picker[data-we-settings-window-clear]):where([data-we-surface-runtime="settings-window"]) {
@@ -1841,13 +1854,13 @@ const CSS_GLASS = `
      --dsw-alias-bg-layer-2，免得与注册表内部那些面板色打架）。
      模糊半径读「浮层玻璃」这条子项的私有量 --we-floaters-blur（glass.js 的浮层接线无条件写出，
      取不到时退回全局模糊），与 .we-update-notice / .we-repo-panel 同档。 */
-  body[data-we-glass-floaters] [data-install-registry] {
+  body:not([data-we-off-floaters])[data-we-glass-floaters] [data-install-registry] {
     -webkit-backdrop-filter: blur(var(--we-floaters-blur)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
     backdrop-filter: blur(var(--we-floaters-blur)) saturate(var(--we-saturate, 1.8)) brightness(var(--we-glass-brightness, 1.04)) contrast(1.01);
   }
   /* 无模糊内核：同一条「近不透明 / 摘霜」政策在这里也要收口，否则浮层是半透明无霜，
      文字直接压在壁纸上。 */
-  body[data-we-glass-fallback][data-we-glass-floaters] [data-install-registry] {
+  body:not([data-we-off-floaters])[data-we-glass-fallback][data-we-glass-floaters] [data-install-registry] {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
@@ -1999,14 +2012,14 @@ const CSS_GLASS = `
     --dsw-alias-button-elevated-fill: var(--we-panel-color, #ffffff);
     --dsw-specific-selector: var(--we-panel-color, #ffffff);
   }
-  /* 思考触发条（本仓新增面，见上面「思考触发条」那一节）：它的底色**本来就**由宿主读那个
+  /* 轮次触发回执（本仓新增面，见上面「轮次触发回执」那一节）：它的底色**本来就**由宿主读那个
      专属令牌 ⇒ 回退档把令牌钉回不透明面板色（--we-panel-color 是主题感知的：浅 #ffffff /
      深 #1e1f26），模糊没了也不会"过透"。hover 档一并钉回同色 —— 与上面三个 layer 令牌在
      回退档统一成同一色的口径一致（降级档不保留悬停反馈，优先保可读）。
      ⚠️ 与主规则同门（data-we-thinking-glass）+ 多一层 fallback 属性：特异性 (0,3,1) 高于
      主规则的 (0,2,1)（深色档 (0,4,1) 高于深色主规则 (0,3,1)）⇒ 覆盖成立。 */
-  body[data-we-glass-fallback][data-we-thinking-glass][data-we-glass-page],
-  body[data-ds-dark-theme][data-we-glass-fallback][data-we-thinking-glass][data-we-glass-page] {
+  body:not([data-we-off-thinking-trigger])[data-we-glass-fallback][data-we-thinking-glass][data-we-glass-page],
+  body:not([data-we-off-thinking-trigger])[data-ds-dark-theme][data-we-glass-fallback][data-we-thinking-glass][data-we-glass-page] {
     --dsw-alias-turn-trigger-bg: var(--we-panel-color, #ffffff);
     --dsw-alias-turn-trigger-bg-hover: var(--we-panel-color, #ffffff);
   }
@@ -2043,28 +2056,28 @@ const CSS_GLASS = `
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
-  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-turn-trigger],
+  body:not([data-we-off-thinking-trigger])[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-turn-trigger],
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-vcp-reasoning],
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-changed-files],
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-presented-file],
   body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-chat-flow] .md-code-block,
-  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div:has(> pre > code):has(> div > button[title="复制代码"]) {
+  body[data-we-glass-fallback][data-we-glass-page][data-we-thinking-glass] [data-vcp-rawhtml] > div > div[data-we-vcp-code] {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
   /* 仓库抽屉：与 @supports 回退逐字相同的 92% 近不透明配方。 */
-  body[data-we-glass-fallback] .we-repo-panel {
+  body:not([data-we-off-floaters])[data-we-glass-fallback] .we-repo-panel {
     background-color: color-mix(in srgb, var(--we-surface-tint-light, #ffffff) 92%, transparent);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   /* 同一条：仓库抽屉的 92% 配方也要深色孪生，否则深色主题下抽屉同样变白板。 */
-  body[data-ds-dark-theme][data-we-glass-fallback] .we-repo-panel {
+  body:not([data-we-off-floaters])[data-ds-dark-theme][data-we-glass-fallback] .we-repo-panel {
     background-color: color-mix(in srgb, var(--we-surface-tint-dark, #0d1524) 92%, transparent);
   }
   /* 一次性通知：底色本身已经接近不透明（82% 深色底衬），不需要换配方，
      只把永远不生效的 backdrop-filter 关掉。 */
-  body[data-we-glass-fallback] .we-update-notice {
+  body:not([data-we-off-floaters])[data-we-glass-fallback] .we-update-notice {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }

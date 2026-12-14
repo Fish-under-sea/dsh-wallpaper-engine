@@ -149,6 +149,9 @@ const VERIFY_STEPS = [
   step('test/verify-glass-surfaces.mjs'),
   step('test/verify-glass-composer-native.mjs'),
   step('test/verify-glass-code-banner.mjs'),
+  // #531：消息热路径的 :has() 已全部换成运行时镜像属性；这条守卫同时钉住 CSS 静态面
+  // （热路径零 :has() / 无 body:has()）与 glass-hot-dom.js 的行为面（增删节点更新、dispose 清空）。
+  step('test/verify-glass-hot-path.mjs'),
   // 开屏不接管（glassBootHold，#435）：扣留门控、两路放行、放行后重挂、dispose 复位。
   step('test/verify-glass-boot-hold.mjs'),
   // 市场吸顶条裁切（src/market-sticky.js，主包「细节」项）：直接改宿主内联样式，坏法都很安静 —— 还原误判（滚
@@ -180,6 +183,8 @@ const VERIFY_STEPS = [
   step('test/verify-host-paint-scope.mjs'),
   step('test/verify-route-index.mjs'),
   step('test/verify-route-families.mjs'),
+  // #525：`GET /idle` 的宿主侧契约（只挂带前缀那条、回包形状、取不到是 -1、注册期零 spawn）。
+  step('test/verify-idle-route.mjs'),
   step('test/verify-inject-contracts.mjs'),   // ← 还原（旧链位：route-families 之后、cache-dir 之前）
   // S5c 刀2：token 域单主权（R1，P-D S5.3）。9 族整簇同侧 + 只经 `...keys` 的 apply 面取实例 +
   // 键表交出的 mediaMap/tokenFor/serveFile… 与服务面 `apply` **同一引用** + 门面 applyView 键集

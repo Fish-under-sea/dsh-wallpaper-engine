@@ -337,7 +337,7 @@
       React.createElement("span", { className: "we-qp__item-thumb" },
         w.preview
           ? React.createElement("img", {
-              src: w.preview, alt: "", loading: "lazy",
+              src: w.preview, alt: "", loading: "lazy", decoding: "async",
               onError: (e) => { e.target.style.display = "none"; },
               onLoad: (e) => { e.target.style.opacity = "1"; },
             })
@@ -376,7 +376,7 @@
     },
       w.preview
         ? React.createElement("img", {
-            src: w.preview, alt: "", loading: "lazy",
+            src: w.preview, alt: "", loading: "lazy", decoding: "async",
             onError: (e) => { e.target.style.display = "none"; },
             onLoad: (e) => { e.target.style.opacity = "1"; },
           })
@@ -609,6 +609,7 @@
       // ── 玻璃高级行（「详细玻璃调节」折叠块，同批迁出占位器）──
       glassDetailOpen: ui.glassDetailOpen, onToggleGlassDetail: ui.onToggleGlassDetail,
       onToggleChildIndependent, onGlassChildParam, childIndependentOn,
+      onGlassZoneMode, onGlassZonesFollowAll,
       onSidebarAlpha, onSidebarBlur, onSidebarColor,
       onSidebarContentAlpha, onSidebarContentColor, onCapsuleBlur, onCapsuleColor,
       // ── Prismux 对标：三态主题 / 六大主题基底 / 思考态动图 / Beta 内圆角态 / 4 分段子页签 ──
@@ -824,7 +825,7 @@
       ? React.createElement("img", {
           // 封面经宿主同源代理（CSP 只放行同源 img）。
           src: apiUrl("/workshop/preview?u=" + encodeURIComponent(it.previewUrl)),
-          alt: "", loading: "lazy",
+          alt: "", loading: "lazy", decoding: "async",
           // 默认 opacity:0，靠 onLoad 置 1 淡入（漏了会永远空白）。
           onLoad: (e) => { e.target.style.opacity = "1"; },
           onError: (e) => { e.target.style.display = "none"; },

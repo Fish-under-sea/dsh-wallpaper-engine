@@ -9,7 +9,7 @@
 
 ### 当前版本的要求
 
-当前套件要求 **Node.js >=22.12.0、DSH 0.2 内核（包括 0.2.0-rc.1/rc.2）**，不包含内置 pet 或 Electron。旧 DSH 0.1 内核不在当前支持范围。**版本下限以 `package.json` 的 `engines` 为准**（`engines.node` / `engines.dsh`）。
+当前套件要求 **Node.js >=22.12.0、DSH 0.2/0.3 内核（包括 0.2.0-rc.1+ 与 0.3.0-rc.1+）**，不包含内置 pet 或 Electron。旧 DSH 0.1 内核不在当前支持范围。**版本下限以 `package.json` 的 `engines` 为准**（`engines.node` / `engines.dsh`）。
 
 更新前请先完全退出宿主，更新整个源码目录，再按 [源码部署步骤](../README.md#快速开始) 重跑安装器。不要用 npm 包名命令获取尚未发布的改动。正式 npm 通道仅适用于九包完整发布之后。
 
@@ -19,7 +19,7 @@
 
 ### 正确的更新顺序
 
-1. **先把 DSH 内核更新到 `package.json` 的 `engines.dsh` 下限**（当前为 DSH 0.2 内核，含 0.2.0-rc.1/rc.2）：官方桌面端在「顶部导航栏 → 版本信息」检查更新，或到 [GitHub Releases](https://github.com/anywhere-labs/dsh-desktop/releases) 下载对应平台安装包；
+1. **先把 DSH 内核更新到 `package.json` 的 `engines.dsh` 下限**（当前为 DSH 0.2/0.3 内核，含 0.2.0-rc.1+ 与 0.3.0-rc.1+）：官方桌面端在「顶部导航栏 → 版本信息」检查更新，或到 [GitHub Releases](https://github.com/anywhere-labs/dsh-desktop/releases) 下载对应平台安装包；
 2. **再更新本插件**：`dsh plugin --profile web add dsh-plugin-wallpaper-engine`（或插件市场里点更新）；
 3. **dsh-better-sidebar 无版本要求**：装了的话建议顺手更到最新（`dsh plugin --profile web add dsh-better-sidebar@latest`）。
 
@@ -33,6 +33,19 @@
 ### 升级提示
 
 插件更新后会在界面里弹一次提示（每个新版本仅出现一次），漏看也没关系。
+
+### 1.5.4：升级后会发生什么
+
+- **DSH 0.3 可安装**：`engines.dsh` 接受 0.2/0.3 两支；0.3.0-rc.1 不再被安装门禁拒绝。0.4/1.0 仍会被明确挡住，避免未经测试的宿主被误放行。
+- **DSH 0.2 不受影响**：React peer 同时接受 18/19，0.2.0-rc.1 的 React 18.3.1 与 0.3 的 React 19 都在支持范围内。
+- **拉绳与性能悬浮窗恢复**：DSH 0.3 把 `createRoot` 移到了 `react-dom/client`，插件已适配；壁纸层、玻璃、右栏 tab 与设置页均完成真机回归。
+- **网页壁纸冷启动不再先黑屏**：真实首帧会缓存，主题取色可执行；纯 DOM / CSS 页仍明确提示抓不到帧。
+- **网页壁纸共用出图面板**：实时帧预览、重新截、清除、出图来源与自定义画面与场景壁纸并齐；清除与在途抓帧的竞态已修。
+- **壁纸 token 改成计算不出的哈希（要备份数据目录）**：`/scene-files` 的 token 从 `base64url(路径)` 改成 `<数据目录>/secret` 的 HMAC，任意网页不再能枚举 / 读 / 写本机壁纸。升级首次启动会自动迁移 `userProps` 与 `web-storage` 的旧键；**请把 `<数据目录>/secret` 纳入备份**，它丢了只影响旧属性 / 网页状态的对应关系（数据不删，但键会对不上）。
+- **缩略图生成失败改为 404**：没装 ffmpeg 的机器上，卡片缩略图会空着而不是回落原图（一张 43MP 解码 ≈173MB RGBA）。想回到旧的「慢一点但可用」设 `DSH_WE_PREVIEW_FALLBACK_ORIGINAL=1`；冷缓存缩略图默认单并发（`DSH_WE_PREVIEW_CONCURRENCY` 可放大）。
+- **桌面壳「人离开」让路（仅 Windows）**：新增 `GET /idle`，空闲到电源计划的「关闭显示器」阈值或锁屏时，实时渲染退静态帧、视频与场景 BGM 暂停，回来自动恢复。非 Windows 不启用（`supported:false`）；独立 Node 宿主下 `locked` 恒为 false，锁屏后要等空闲阈值才停。
+- **对话消息底部裁切**：壁纸开启时，消息流底沿会裁到输入框顶沿之上（`clip-path`），滚到底 / 切回无壁纸自动还原；这是为了替代被壁纸置透明的宿主渐变。
+- **网页壁纸自身状态跨重启**：布局 / 收藏等 `localStorage` 由宿主存到 `<数据目录>/web-storage/`；严格沙箱不变，`sessionStorage` 仍按会话。
 
 ### 1.5.3：升级后会发生什么
 

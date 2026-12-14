@@ -26,6 +26,12 @@ const React = require("react");
 // client module loader (see @deepseek-ai/dsh-client-web), so out-of-tree client
 // bundles can require it just like "react".
 const ReactDOM = require("react-dom");
+// DSH 0.3 将 createRoot 拆到 react-dom/client；0.2 的共享 react-dom 仍直接暴露它。
+// 新入口优先，旧宿主保持回退，避免一次升级把拉绳与悬浮窗整族静默关掉。
+const ReactDOMClient = (() => {
+  try { return require("react-dom/client"); }
+  catch { return ReactDOM; }
+})();
 
 const SETTINGS_KEY = "dsh-wallpaper-engine:selection";
 // Host-sourced settings: the same-origin route the browser half uses to read
@@ -80,6 +86,8 @@ const GLASS_RESIDUE_ATTRS = [
   "data-we-titlebar-glass", "data-we-thinking-glass", "data-we-thinking-native", "data-we-table-readability",
   "data-we-sidebar-follow", "data-we-sidebar-glass", "data-we-sidebar-fullclear",
   "data-we-floater-solid", "data-we-glass-fallback",
+  // 区域层 v10：三个"值关面"的真原生门控（disposeGlassLayer 成对撤除）
+  "data-we-off-floaters", "data-we-off-thinking-trigger", "data-we-off-capsule",
   // disposeGlassLayer 撤它、本表此前没有 ⇒ 行被停用后对话区仍被钉在原生挡。
   // （同批缺的另一个是 data-we-titlebar-anchor，它挂在宿主元素上，走下面的 scoped 表。）
   "data-we-composer-native",
@@ -1216,10 +1224,17 @@ let weBattery = null; // BatteryManager from navigator.getBattery (if available)
 const HIDDEN_PAUSE_DEBOUNCE_MS = 1200;
 // eslint-disable-next-line prefer-const -- 跨片段写入：src/client/plugin-apply.js 的 `hiddenHoldActive`
 let hiddenHoldActive = false;
+// #525「人离开」：系统空闲到熄屏阈值 / 会话锁屏。由 `src/client/plugin-apply.js` 的 `/idle`
+// 轮询写入（宿主侧才有这两个值）；读它的是 `occlusionReason()` —— 走既有遮挡链，这样
+// `isEffectivelyPlaying()` / 看护 / 视频与音频的播放态同步全都自动跟上，不新增第二套暂停状态机。
+// eslint-disable-next-line prefer-const -- 跨片段写入：src/client/plugin-apply.js 的 `/idle` 轮询
+let idleAwayActive = false;
 // 遮挡原因（可读文案；空串 = 没被遮挡）。occlusionActive 由它派生，保证「是谁把
 // 渲染页停掉的」只有一个判定源 —— 诊断日志直接引用；失焦档再经适配目标门控（桌面壳失焦时壁纸多半仍整块可见，按失焦暂停会定格**可见**画面，见 adapterCaps）。
 function occlusionReason() {
   if (selection.pauseOnHidden && hiddenHoldActive) return weT("标签页隐藏(pauseOnHidden)");
+  // #525：人离开（空闲到熄屏阈值 / 锁屏）；让 isEffectivelyPlaying() 为假 ⇒ 媒体真的停。
+  if (idleAwayActive) return weT("人离开(空闲)");
   if (adapterCaps().blurPause && selection.pauseOnBlur && typeof document !== "undefined"
     && typeof document.hasFocus === "function" && !document.hasFocus()) return weT("窗口失焦(pauseOnBlur)");
   if (selection.pauseOnBattery && weBattery && !weBattery.charging) return weT("电池供电(pauseOnBattery)");
