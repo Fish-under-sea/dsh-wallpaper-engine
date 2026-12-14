@@ -761,11 +761,14 @@ if (invRoute) {
   check('松散目录场景也标 sceneLive=true + sceneLiveSrc（pkg-only 旧门会把这两项关死）',
     Boolean(looseFixture && looseFixture.sceneLive === true && typeof looseFixture.sceneLiveSrc === 'string' && looseFixture.sceneLiveSrc),
     looseFixture ? 'sceneLive=' + looseFixture.sceneLive : '-');
-  check('松散 token 解开 = 入口 json 绝对路径（token 契约：站点根 = 其所在目录，渲染器据此拉 project.json）',
+  // #533：token 不再与路径同构（旧实现是 base64url(入口绝对路径)，外面算得出站点根）。
+  // 这里判的是**新契约**：token 由宿主铸造、只作为不透明段拼进 `${sceneLiveSrc}/…`，路径解析
+  // 在宿主侧（`mediaMap`）—— 下面的 scene.pkg / project.json 两条判据负责证明它仍能取到文件。
+  check('松散场景的 live token 不与路径同构（#533：外面算不出站点根）',
     Boolean(looseFixture && looseFixture.sceneLiveSrc)
-      && Buffer.from(looseFixture.sceneLiveSrc, 'base64url').toString('utf8').endsWith(sep + 'scene.json'),
+      && !Buffer.from(looseFixture.sceneLiveSrc, 'base64url').toString('utf8').endsWith(sep + 'scene.json'),
     looseFixture && looseFixture.sceneLiveSrc
-      ? 'token→' + Buffer.from(looseFixture.sceneLiveSrc, 'base64url').toString('utf8') : '-');
+      ? 'token 长度=' + looseFixture.sceneLiveSrc.length : '-');
 }
 if (filesRoute && fixture && fixture.sceneLiveSrc) {
   const token = fixture.sceneLiveSrc;
@@ -1099,6 +1102,128 @@ let mediaEntry;   // C4 复用：C3 里从 inventory 拿到的那条入口 URL
   }
 }
 
+// ── Level C3b: 网页壁纸自身 Web Storage 的受控持久化（issue #528） ─────────────
+// 严格沙箱下 iframe 是不透明源，localStorage 不可用；宿主在 HTML 注入「快照种子 + 持久化
+// localStorage 桥」，写入经 `POST /scene-files/<token>/__we-storage` 落盘（按 token 分文件）。
+// 这里把「注入 → 读种子 → POST 写 → 再注入读到值」整条链在应用源挂载上走一遍，并钉上限。
+console.log('Level C3b — web wallpaper state persistence (host-controlled)');
+{
+  const storeMod = await import(pathToFileURL(join(root, 'lib', 'web-storage-store.js')).href);
+  const shimMod = await import(pathToFileURL(join(root, 'lib', 'web-storage-shim.js')).href);
+
+  // 纯函数层：上限裁决（键数 / 值长 / 类型 / 合法）。
+  check('store: 正常快照（字符串键值）通过',
+    storeMod.sanitizeWebStorage({ alpha: 'one', beta: 'two' }).ok === true);
+  check('store: 非字符串值被拒',
+    storeMod.sanitizeWebStorage({ alpha: 1 }).ok === false);
+  check('store: 超出键数上限被拒',
+    (() => {
+      const many = {};
+      for (let i = 0; i <= storeMod.WEB_STORAGE_MAX_KEYS; i++) many['k' + i] = 'v';
+      return storeMod.sanitizeWebStorage(many).ok === false;
+    })());
+  check('store: 超出值长上限被拒',
+    storeMod.sanitizeWebStorage({ big: 'x'.repeat(storeMod.WEB_STORAGE_MAX_VALUE_LEN + 1) }).ok === false);
+  check('store: 非法 token 不能生成落盘路径',
+    storeMod.webStoragePath('../escape') === '' && storeMod.webStoragePath('good-token_1') !== '');
+
+  // 注入体：种子 + 持久化 localStorage 桥；`</script` 必须被注入点的转义覆盖。
+  const evilSrc = shimMod.webStorageBootstrapSource({ evil: '</script><script>alert(1)</script>' });
+  const escLikeServe = (x) => x.replace(/<\/script/gi, '<\\/script');
+  check('shim: 注入体带种子与 localStorage 覆盖、且不自带未转义的 </script',
+    shimMod.webStorageBootstrapSource({ a: '1' }).indexOf('__weStorageSeed') !== -1
+      && /localStorage/.test(evilSrc) && /__we-storage/.test(evilSrc)
+      && !/<\/script/i.test(escLikeServe(evilSrc)),
+    'escapedClose=' + /<\/script/i.test(escLikeServe(evilSrc)));
+
+  // 集成层：从 inventory 入口 URL 取 token，走应用源挂载。
+  const entryPath = mediaEntry.replace(/^http:\/\/127\.0\.0\.1:\d+/, '');
+  const dirPath = entryPath.replace(/\/[^/]*$/, '');
+  const token = mediaEntry.split('/scene-files/')[1].split('/')[0];
+  const storageUrl = `${dirPath}/__we-storage`;
+  const postStorage = async (url, obj) => {
+    const res = fakeRes();
+    const req = fakeReqBody(url, 'POST', obj);
+    const ret = filesRoute.handler(req, res);
+    if (ret && typeof ret.then === 'function') await ret;
+    await waitRes(res);
+    return res;
+  };
+
+  // 注入段存在且排在 shim 之后（shim 先装内存版，随后被持久化版覆盖）。
+  const preHtml = (await runHandler(filesRoute, entryPath)).__state.body.toString('utf8');
+  check('HTML 注入持久化存储桥（种子 + 覆盖 localStorage，排在 shim 之后）',
+    preHtml.indexOf('data-we-storage="host"') !== -1
+      && preHtml.indexOf('__weStorageSeed') !== -1
+      && preHtml.indexOf('data-we-storage') > preHtml.indexOf('data-we-shim'),
+    'storage=' + (preHtml.indexOf('data-we-storage') !== -1));
+
+  // 写入 → 再取 HTML，种子应带上刚才的键值（跨「重开 / 层重建」的等价物 = 重新请求 HTML）。
+  const w1 = await postStorage(storageUrl, { storage: { layout: 'grid', favorites: 'a,b' } });
+  check('POST __we-storage 落盘（200 + ok）',
+    w1.__state.status === 200 && /"ok":true/.test(w1.__state.body.toString('utf8')),
+    'status=' + w1.__state.status + ' body=' + w1.__state.body.toString('utf8').slice(0, 60));
+  check('落盘内容可经 store 读回（按 token 分文件）',
+    storeMod.readWebStorage(token).layout === 'grid'
+      && storeMod.readWebStorage(token).favorites === 'a,b');
+  const seeded = (await runHandler(filesRoute, entryPath)).__state.body.toString('utf8');
+  check('重新请求入口 HTML：种子带上持久化的 localStorage 值',
+    seeded.indexOf('__weStorageSeed') !== -1
+      && seeded.indexOf('"layout":"grid"') !== -1
+      && seeded.indexOf('"favorites":"a,b"') !== -1);
+
+  // 覆盖写（同一键更新）应生效，不做追加式膨胀。
+  await postStorage(storageUrl, { storage: { layout: 'list' } });
+  check('再次写入为整份替换（旧键不再残留）',
+    storeMod.readWebStorage(token).layout === 'list'
+      && !Object.prototype.hasOwnProperty.call(storeMod.readWebStorage(token), 'favorites'));
+
+  // 拒绝面：非对象 / 值非字符串 / 未知 token / GET。
+  const badShape = await postStorage(storageUrl, { storage: 'nope' });
+  check('POST 非对象 storage ⇒ 400', badShape.__state.status === 400, 'status=' + badShape.__state.status);
+  const badValue = await postStorage(storageUrl, { storage: { k: 123 } });
+  check('POST 值非字符串 ⇒ 400', badValue.__state.status === 400, 'status=' + badValue.__state.status);
+  const unknown = await postStorage('/wallpaper-engine/scene-files/bm90LWEtdG9rZW4/__we-storage', { storage: { k: 'v' } });
+  check('POST 未知 token ⇒ 404（不发到任意路径）', unknown.__state.status === 404, 'status=' + unknown.__state.status);
+  const getStorage = await runHandler(filesRoute, storageUrl);
+  check('GET 保留子路径按普通文件处理（无同名文件 ⇒ 404，不误当写通道）',
+    getStorage.__state.status === 404, 'status=' + getStorage.__state.status);
+
+  // `__proto__` 键：普通 `{}` 上它是原型 setter，赋值会被静默吞掉 —— 两侧都必须是 null 原型。
+  const protoPost = await postStorage(storageUrl, JSON.parse('{"storage":{"__proto__":"p","alpha":"a"}}'));
+  check('POST 的 "__proto__" 键不被吞（落盘后读得到）',
+    protoPost.__state.status === 200
+      && storeMod.readWebStorage(token).alpha === 'a'
+      && storeMod.readWebStorage(token)['__proto__'] === 'p',
+    'status=' + protoPost.__state.status);
+
+  // 读侧与写侧同一套上限：手改大的旧文件只丢尾部，既不整份清空，也不把大种子注进 HTML。
+  const manyKeys = {};
+  for (let i = 0; i < 200; i++) manyKeys['key' + i] = 'v';
+  storeMod.writeWebStorage(token, manyKeys);
+  const trimmed = storeMod.readWebStorage(token);
+  check('读侧按同一上限裁剪（≤ 64 键，其余丢弃而不是整份清空）',
+    Object.keys(trimmed).length === storeMod.WEB_STORAGE_MAX_KEYS && trimmed.key0 === 'v',
+    'keys=' + Object.keys(trimmed).length);
+  await postStorage(storageUrl, { storage: {} });   // 复原，C4 还要读这张表
+
+  // 写通道每 token 每秒上限：正常路径 200ms 合并 ≈5 次/秒，20 次/秒是止损线。
+  let throttled = 0;
+  for (let i = 0; i < 30; i += 1) {
+    const r = await postStorage(storageUrl, { storage: { ['k' + i]: 'v' } });
+    if (r.__state.status === 429) throttled += 1;
+  }
+  check('同一 token 高频写入被节流（429）', throttled > 0, '429=' + throttled);
+  await new Promise((resolve) => { setTimeout(resolve, 1100); });   // 让限速窗口过去，别把后面的写入判成 429
+
+  // 数据目录声明：备份/导出按 package.json 的 children 收，漏了 web-storage 就等于丢状态。
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const dataDirChildren = (pkg.dsh && Array.isArray(pkg.dsh.dataDirs) && pkg.dsh.dataDirs[0]
+    && Array.isArray(pkg.dsh.dataDirs[0].children)) ? pkg.dsh.dataDirs[0].children : [];
+  check('package.json dsh.dataDirs 声明 web-storage（备份/导出带得走壁纸状态）',
+    dataDirChildren.some((c) => c && c.path === 'web-storage'));
+}
+
 // ── Level C4: wallpaper media origin (real loopback listener) ───────────────
 // C3 打的是 mock 出来的「应用源挂载」；这一层对**真实 socket** 打一轮：不透明源
 //（Origin: null）能否取到入口、子资源 MIME、OPTIONS 预检、目录围栏、非本路由
@@ -1138,6 +1263,24 @@ console.log('Level C4 — 壁纸媒体源（真实 loopback 监听）');
       check('OPTIONS 预检放行（204 + ACAO *）',
         pre.status === 204 && pre.headers.get('access-control-allow-origin') === '*',
         'status=' + pre.status + ' acao=' + pre.headers.get('access-control-allow-origin'));
+      // 网页壁纸状态写通道：不透明源经真实 socket POST（text/plain 简单请求，无预检），
+      // 落盘后下一次取入口 HTML 应带上刚写入的种子 —— 这条覆盖 Desktop 真正走的媒体源路径。
+      const storeUrl = base + dirPath + '/__we-storage';
+      const wres = await fetch(storeUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain;charset=UTF-8', Origin: 'null' },
+        body: JSON.stringify({ storage: { fromMedia: 'yes' } }),
+        cache: 'no-store',
+      });
+      let wjson = {};
+      try { wjson = await wres.json(); } catch { /* 判据按状态与种子各自判 */ }
+      check('媒体源：不透明源 POST __we-storage 落盘（200 + ACAO *）',
+        wres.status === 200 && wres.headers.get('access-control-allow-origin') === '*' && wjson.ok === true,
+        'status=' + wres.status + ' acao=' + wres.headers.get('access-control-allow-origin'));
+      const afterHtml = await (await fetch(base + entryPath, { cache: 'no-store' })).text();
+      check('媒体源：重新取入口 HTML 带上刚写入的状态种子',
+        afterHtml.indexOf('"fromMedia":"yes"') !== -1,
+        'seeded=' + (afterHtml.indexOf('"fromMedia":"yes"') !== -1));
       const fenced = await fetch(base + dirPath + '/%2e%2e%2f%2e%2e%2fsecret.txt', { cache: 'no-store' });
       const fencedBody = await fenced.text();
       check('媒体源同样受目录围栏保护（403 + 自解释体）',
@@ -1700,11 +1843,11 @@ const clientChecks = [
   //   同样显示** —— 那张静帧正是切换途中与 live 首帧前给用户看的画面，构图不对时
   //   必须能立刻重抓，而不是先关掉实时渲染；导入截图与 live 也互不干扰。
   ['CPU frame-variant row shows only while live is not effective',
-    /sel\.type === "scene" && sel\.sceneFrameUrl && !liveRenderEnabled\(sel\)/.test(tabsSrc)],
+    /\(isScene && sel\.sceneFrameUrl && !liveRenderEnabled\(sel\)\) \|\| \(isWeb && customExists\)/.test(tabsSrc)],
   ['live-frame (GPU capture) row is NOT gated on the live switch',
     /sceneWithFrame && \(gpuPinnedHere \|\| liveRenderEnabled\(sel\)\)/.test(tabsSrc)],
   ['custom-frame row is NOT gated on the live switch',
-    /sel\.type === "scene" && React\.createElement\("div", \{ className: "we-picker__ctl" \}/.test(tabsSrc)],
+    /\(isScene \|\| isWeb\) && React\.createElement\("div", \{ className: "we-picker__ctl" \}/.test(tabsSrc)],
   // 「重新截」= force 重抓：必须走「先抓帧 + 内容门禁 → 成功后才清旧帧」的安全顺序，
   // 抓不到时不许把原来那张删掉（面板上给失败原因）。
   ['manual re-capture forces a fresh capture through the safe path',
@@ -1795,10 +1938,15 @@ for (const [name, ok] of clientChecks) check(name, ok);
   const prep = readFileSync(new URL('../src/media-prep.js', import.meta.url), 'utf8');
   check('#419 降级：web 的 previewUrl 走 scenePreviewUrl（full=1 原图）',
     prep.includes('selection.previewUrl = (w.type === "scene" || w.type === "web")'));
-  check('#419 降级：web 且 live 不可用时按静态图建层（不再是裸 iframe）',
-    prep.includes('|| (sel.type === "web" && !isLive)'));
-  check('#419 负对照：把 web 从 isStill 里去掉，同一条判据为假',
-    !prep.replace('|| (sel.type === "web" && !isLive)', '').includes('|| (sel.type === "web" && !isLive)'));
+  // #429 后续：web 且 live 不可用时不再落 isStill（那里的 <img src=sel.url> 会把入口 HTML
+  // 当图片），改为走 buildLivePoster —— 档 4 自定义画面 / 档 0 实时帧→作者预览图。
+  check('#419 降级：web 且 live 不可用时走 buildLivePoster（不再是裸 iframe / 入口 HTML 的 <img>）',
+    prep.includes('if (sel.type === "web") return buildLivePoster(sel);')
+      && !prep.includes('|| (sel.type === "web" && !isLive)'));
+  const webStaysOnPoster = (src) => src.includes('if (sel.type === "web") return buildLivePoster(sel);')
+    && !src.includes('sel.type === "web" && !isLive');
+  check('#419 负对照：把 web 加回 isStill（哪怕 poster 行还在）⇒ 同一条判据为假',
+    !webStaysOnPoster(prep.replace('const isStill =', 'const isStill = (sel.type === "web" && !isLive) ||')));
 
   // 行为级（结构判据看不出"远程才剥、本机不剥"）：把两个纯函数抠进 vm，各喂一遍环境。
   // 抽取面 = originIsRemoteHttp … webLiveSrcFor（到 liveRenderUrl 之前），不含 selection 读取。
@@ -3085,7 +3233,7 @@ const corsWiredFirst = (s) => {
       + ' afterMove=' + (moved !== null && corsWiredFirst(moved)));
 }
 // ⚠️ 下面这条读**宿主半**：`buildInventory` 已搬进 `lib/inventory.js`（§★ W-B B1）。
-check('inventory derives webLive via webFieldsFor', /webFieldsFor\(w, hasMedia, webMediaBase\)/.test(hostHalfSrc));
+check('inventory derives webLive via webFieldsFor', /webFieldsFor\(w, hasMedia, webMediaBase, customIds\)/.test(hostHalfSrc));
 // 黑屏的**成因**：Desktop 的能力头栅栏（**外部宿主** `@deepseek-ai/dsh-host-webserver`
 // 的 decideDesktopBrowserAccess —— 本仓没有该文件）只放行同源 frame，不透明源的沙箱 iframe 永远拿不到
 // x-dsh-desktop-renderer → 插件路由一律 403。网页壁纸载荷因此必须走 host 自建的
@@ -3731,7 +3879,9 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       && tabsSrcWithFontSection.includes('open && switchRow(weT("字体自定义"')
       && !gated(tabsSrcWithFontSection, '输入光标'));
   check('播放页的准备与诊断行（出图来源 / 实时帧 / 自定义画面 / 帧率上限 / 源信息 / 转码进度）只在设置页档渲染',
-    ['出图来源', '实时帧', '自定义画面', '帧率上限'].every((label) => gated(effectsSrcAll, label))
+    // #429 后续：出图与抓帧整节由 section 开头的 `sidebarSurface` 早退挡掉（原先逐行 `!sidebarSurface &&`）。
+    /if \(sidebarSurface \|\| \(!isScene && !isWeb\)\) return null;/.test(effectsSrcAll)
+      && ['出图来源', '实时帧', '自定义画面', '帧率上限'].every((label) => effectsSrcAll.includes('weT("' + label + '"'))
       && effectsSrcAll.includes('!sidebarSurface && sel.type === "video" && sel.mediaInfo')
       && effectsSrcAll.includes('!sidebarSurface && sel.type === "video" && sel.transcodeState === "working"'));
   // 负对照只测**判据本身的牙**（喂合成文本），不断产品状态 —— 产品的"两档都画"由上面那条
@@ -4327,6 +4477,8 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
     // 「要不要玻璃」整层退役，已清掉（src 里零出现 = 死数据）。
     'onToggleChildIndependent',
     'onGlassChildParam', 'childIndependentOn',
+    // 「其他区域玻璃」的原子三态 / 全部跟随（P2 新增；同样是 quick-panel 的裸标识符）
+    'onGlassZoneMode', 'onGlassZonesFollowAll',
     // ── 全局字体节（迁入侧栏）：渲染器与 ctx 构造器都是 quick-panel 的
     //    自由变量 —— 与上面同一条纪律。`ensureSystemFonts` 是清单触发点随迁带来的
     //    （effect 在 QuickPanel 里调它）。
@@ -4446,6 +4598,7 @@ check('官方侧栏接入用能力门 + 可选服务（不写进 inject，低版
       //（与 schema 同源，来自被内联的 panel 模块作用域）—— 手抄一份就会漂。
       onToggleChildIndependent: noop,
       onGlassChildParam: noop, childIndependentOn: () => false,
+      onGlassZoneMode: noop, onGlassZonesFollowAll: noop,
       // 字体节（迁入侧栏）：ctx 构造器给真形状的替身 —— `fontSetCtx` 会被
       // qpRenderAppearancePane 无条件调用（noop 返回 undefined 也不炸，但给真形状更接近
       // 运行期：`fontSet.open` 若被读到就是布尔而不是 undefined 属性错）。
@@ -4922,6 +5075,63 @@ check('we-assets 族已搬进 packages/media-bridge/lib/routes/we-assets.js（�
     && /path: `\$\{BASE\}\/we-assets-dir`/.test(weAssetsFamSrc));
 check('negative control: 门面里重新出现被搬走的路由体会被同一条判据拒掉',
   movedOut(hostSrc + '\n  jsonOut(404, { error: `未知素材源：${id}` });'));
+
+// ── #429：网页壁纸首帧缓存（iframe 内 shim 抓帧；webwallgl 3.2.0 起是异步的）──────────
+{
+  const pointerSrc = readFileSync(join(root, 'src', 'live-layer', 'pointer.js'), 'utf8');
+  const rendererSrc = readFileSync(join(root, 'lib', 'webwallgl', 'renderer.js'), 'utf8');
+  const usesAsyncCapture = (s) => /typeof inst\.captureAsync === "function"/.test(s)
+    && /return Promise\.resolve\(inst\.captureAsync\(limit\)\)/.test(s);
+  check('#429 renderer：capture 优先走 captureAsync（网页壁纸经 shim 取像），旧引擎仍回落画布路径',
+    usesAsyncCapture(rendererSrc) && /src\.toDataURL\("image\/jpeg"/.test(rendererSrc));
+  check('#429 renderer：两条路径都兑现 Promise（调用方按异步落地处理）',
+    !/^\s*return (src|off)\.toDataURL/m.test(rendererSrc.replace(/\r/g, ''))
+      && (rendererSrc.match(/return Promise\.resolve\(/g) || []).length >= 4);
+  const pausedSkip = (s) => /if \(selection\.playing === false\) return Promise\.resolve\("paused"\);/.test(s);
+  check('#429 pointer：暂停时不抓帧（引擎按「作者画完那一拍」取像，抓到的是黑帧）', pausedSkip(pointerSrc));
+  check('#429 pointer：异步落地先判空 —— 没有位图可取时保持作者预览图，且不算故障',
+    /Promise\.resolve\(pending\)\.then\(\(dataUrl\) => \{\s*\n(?:\s*\/\/[^\n]*\n)*\s*if \(!dataUrl \|\| dataUrl\.indexOf\("data:image\/"\) !== 0\) return "no-frame";/.test(pointerSrc));
+  check('#429 pointer：await 之后再判一次身份（切走后不回填到新壁纸）',
+    /if \(!frame\.isConnected \|\| selection\.id !== sel\.id\) return "aborted";/.test(pointerSrc));
+  const pickerSrc = readFileSync(join(root, 'src', 'client', 'picker-component.js'), 'utf8');
+  check('#429 pointer：清除实时帧会作废在途抓帧，并取消已排的 3s 自动回填',
+    /if \(id\) bumpLiveFrameEpoch\(id\);/.test(pointerSrc)
+      && /clearTimeout\(pending\)/.test(pointerSrc));
+  check('#429 pointer：取像落地前比对 epoch；POST 途中被清除则补删一次',
+    /if \(epoch !== liveFrameEpochOf\(sel\.id\)\) return "aborted";/.test(pointerSrc)
+      && /apiDelete\(sel\.liveFrame, \{ parse: true \}\)\.then\(\(\) => "aborted", \(\) => "aborted"\)/.test(pointerSrc));
+  check('#429 pointer：主题取色挪到 POST 成功之后（被清除作废的帧不改主题色）',
+    /\.then\(\(res\) => \{[\s\S]{0,700}?themeFollowOnFrameImage\(dataUrl\);/.test(pointerSrc));
+  check('#429 出图来源：web 不再被 liveFrame 挡住（只要求 id 与自定义画面档数）',
+    !/sel\.type === "web" && !sel\.liveFrame/.test(pickerSrc) && /if \(!sel\.id\) return;/.test(pickerSrc));
+  const layerSrc = readFileSync(join(root, 'src', 'live-layer.js'), 'utf8');
+  const effectsSrc = readFileSync(join(root, 'src', 'panel-tabs', 'effects.js'), 'utf8');
+  const routeSrc = readFileSync(join(root, 'packages', 'media-bridge', 'lib', 'routes', 'live-frame.js'), 'utf8');
+  const prepSrc = readFileSync(join(root, 'src', 'media-prep.js'), 'utf8');
+  check('#429 后续：自定义画面地址经 apiUrl（裸路径在 BASE/挂载前缀下必 404）',
+    /function customFrameSrc\(wid\) \{[\s\S]{0,240}?apiUrl\(path\)/.test(pointerSrc)
+      && (pointerSrc.match(/customFrameSrc\(wid\)/g) || []).length >= 2);
+  check('#429 后续：网页档位与自定义画面进 layerWantKey（否则切档不重建层）',
+    /selection\.type === "web"[\s\S]{0,160}?"wf" \+/.test(layerSrc));
+  check('#429 后续：web 非 live 走 buildLivePoster（不把入口 HTML 塞进 <img src>）',
+    /if \(sel\.type === "web"\) return buildLivePoster\(sel\);/.test(prepSrc)
+      && !/\|\| \(sel\.type === "web" && !isLive\)/.test(prepSrc));
+  check('#429 后续：预览图 key 跟地址走（否则 onError 的 display:none 会粘住）',
+    /key: webPreview/.test(effectsSrc) && /onLoad:/.test(effectsSrc));
+  check('#429 后续：两跳都判 r.ok（apiFetch 对 4xx/断网只会 resolve ok:false）',
+    /if \(!r \|\| !r\.ok \|\| !r\.response/.test(pointerSrc)
+      && /if \(!res \|\| !res\.ok\)/.test(pointerSrc));
+  check('#429 后续：DELETE 只对 ENOENT 幂等，其它失败回 500（不把没删掉报成成功）',
+    /e\.code === 'ENOENT'/.test(routeSrc) && /statusCode = 500/.test(routeSrc));
+  check('#429 后续 negative control：去掉 apiUrl 归一化 / 去掉 web 的 poster 早退都会被判出',
+    !/apiUrl\(path\)/.test(pointerSrc.replace('apiUrl(path)', 'path'))
+      && !(prepSrc.replace('if (sel.type === "web") return buildLivePoster(sel);', ';')
+        .includes('if (sel.type === "web") return buildLivePoster(sel);')));
+  check('#429 negative control：摘掉暂停门禁 / 删除异步落地判空都会被判出',
+    !pausedSkip(pointerSrc.replace('if (selection.playing === false) return Promise.resolve("paused");', ''))
+      && !/Promise\.resolve\(pending\)\.then\(\(dataUrl\) => \{\s*\n(?:\s*\/\/[^\n]*\n)*\s*if \(!dataUrl/.test(
+        pointerSrc.replace('if (!dataUrl || dataUrl.indexOf("data:image/") !== 0) return "no-frame";', '')));
+}
 
 // ── teardown ────────────────────────────────────────────────────────────────
 for (const d of componentDisposers) { try { if (typeof d === 'function') d(); } catch { /* 收尾失败不影响判定 */ } }

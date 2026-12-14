@@ -5,7 +5,7 @@
 
 ### Current version requirements
 
-The suite requires **Node.js >=22.12.0 and DSH 0.2 (including 0.2.0-rc.1/rc.2)** and no longer contains a bundled pet or Electron. DSH 0.1 is outside the supported range. **Version floors are governed by `engines` in `package.json`** (`engines.node` / `engines.dsh`).
+The suite requires **Node.js >=22.12.0 and DSH 0.2/0.3 (including 0.2.0-rc.1+ and 0.3.0-rc.1+)** and no longer contains a bundled pet or Electron. DSH 0.1 is outside the supported range. **Version floors are governed by `engines` in `package.json`** (`engines.node` / `engines.dsh`).
 
 Close the host, update the entire checkout, and rerun the [source installer](../../README.en.md#quick-start). Registry package-name commands cannot fetch unpublished changes. The npm channel only applies after all nine release packages have been published.
 
@@ -15,7 +15,7 @@ Older upgrade steps are in [`CHANGELOG.md`](./CHANGELOG.md); installation and up
 
 ### The correct update order
 
-1. **Bring the DSH kernel to the `engines.dsh` floor in `package.json` first** (currently the DSH 0.2 kernel, including 0.2.0-rc.1/rc.2): on the official desktop (DeepSeek Harness) check for updates via the top-bar version info, or grab the installer from [GitHub Releases](https://github.com/anywhere-labs/dsh-desktop/releases);
+1. **Bring the DSH kernel to the `engines.dsh` floor in `package.json` first** (currently the DSH 0.2/0.3 kernel, including 0.2.0-rc.1+ and 0.3.0-rc.1+): on the official desktop (DeepSeek Harness) check for updates via the top-bar version info, or grab the installer from [GitHub Releases](https://github.com/anywhere-labs/dsh-desktop/releases);
 2. **Then update this plugin**: `dsh plugin --profile web add dsh-plugin-wallpaper-engine` (or click update in the plugin market);
 3. **dsh-better-sidebar has no version requirement**: if installed, bringing it to the latest (`dsh plugin --profile web add dsh-better-sidebar@latest`) is still a good idea.
 
@@ -30,6 +30,19 @@ Bringing the kernel to the `engines.dsh` floor and dsh-better-sidebar to the lat
 ### Update notice
 
 The plugin shows a one-time in-app notice per release; missing it is harmless.
+
+### 1.5.4: what changes after upgrading
+
+- **DSH 0.3 installs**: `engines.dsh` accepts the 0.2/0.3 lines; 0.3.0-rc.1 is no longer rejected by the install gate. 0.4/1.0 remain explicitly blocked instead of being allowed untested.
+- **DSH 0.2 is unaffected**: the React peer accepts both 18 and 19, covering React 18.3.1 on 0.2.0-rc.1 and React 19 on 0.3.
+- **Rope dock and performance floaters are restored**: DSH 0.3 moved `createRoot` to `react-dom/client`; wallpaper layers, glass, the right-bar tab and Settings all passed live regression.
+- **Web wallpapers no longer start black**: the real first frame is cached and theme sampling can run; pure DOM/CSS pages still report that no frame can be captured.
+- **Web wallpapers share the frame panel**: live preview, recapture, clear, frame source and custom frames now match scene wallpapers; clear-versus-in-flight-capture races are fixed.
+- **Wallpaper tokens are now unguessable hashes (back up the data directory)**: the `/scene-files` token moves from `base64url(path)` to an HMAC under `<data dir>/secret`, so no web page can enumerate, read or write local wallpapers. The first start after upgrading migrates the old `userProps` and `web-storage` keys; **include `<data dir>/secret` in your backups** — losing it only breaks key association for old properties / web state (data is not deleted).
+- **Thumbnail failures now return 404**: on machines without ffmpeg, cards stay empty instead of falling back to the original image (one 43 MP decode ≈173 MB RGBA). Set `DSH_WE_PREVIEW_FALLBACK_ORIGINAL=1` for the old "slower but usable" behaviour; cold-cache thumbnails run one at a time by default (`DSH_WE_PREVIEW_CONCURRENCY` scales it).
+- **Desktop-shell idle yield (Windows only)**: a new `GET /idle` stops live rendering, video and scene BGM at the power plan's display-off threshold or on lock, and resumes on return. Not enabled on non-Windows (`supported:false`); on the standalone Node host `locked` is always false, so locking waits for the idle threshold.
+- **Conversation bottom cut**: with a wallpaper active, the message flow's bottom edge is clipped above the composer top (`clip-path`); it is restored when scrolled to the bottom or when the wallpaper is off. This replaces the host gradient that the wallpaper makes transparent.
+- **Web-wallpaper state survives restarts**: layout / favourites in `localStorage` are persisted by the host under `<data dir>/web-storage/`; the strict sandbox is unchanged and `sessionStorage` stays per session.
 
 ### 1.5.3: what changes after upgrading
 
